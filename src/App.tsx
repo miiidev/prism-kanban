@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, isTauri, offlineBriefQueue, toggleWindowFullscreen } from "./api/client";
 import { AuthScreen } from "./components/AuthScreen";
 import { BreadcrumbBar } from "./components/BreadcrumbBar";
-import { DesktopAuthBridge } from "./components/DesktopAuthBridge";
+import { DESKTOP_AUTH_STORAGE_KEY, DesktopAuthBridge } from "./components/DesktopAuthBridge";
 import { FocusView } from "./components/FocusView";
 import { FolderDrawer } from "./components/FolderDrawer";
 import { FolderGridView } from "./components/FolderGridView";
@@ -581,7 +581,34 @@ export function App() {
       bridgePort <= 65535 &&
       bridgeState
     ) {
+      try {
+        window.sessionStorage.setItem(
+          DESKTOP_AUTH_STORAGE_KEY,
+          JSON.stringify({ port: bridgePort, state: bridgeState })
+        );
+      } catch {
+        // Ignore storage errors
+      }
       return <DesktopAuthBridge port={bridgePort} state={bridgeState} />;
+    }
+
+    try {
+      const pendingRaw = window.sessionStorage.getItem(DESKTOP_AUTH_STORAGE_KEY);
+      if (pendingRaw) {
+        const parsed = JSON.parse(pendingRaw) as { port?: unknown; state?: unknown };
+        if (
+          typeof parsed.port === "number" &&
+          Number.isInteger(parsed.port) &&
+          parsed.port >= 1024 &&
+          parsed.port <= 65535 &&
+          typeof parsed.state === "string" &&
+          parsed.state.length > 0
+        ) {
+          return <DesktopAuthBridge port={parsed.port} state={parsed.state} fromRedirect />;
+        }
+      }
+    } catch {
+      // Ignore malformed session storage
     }
   }
 

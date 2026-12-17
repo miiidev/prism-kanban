@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
@@ -50,6 +52,8 @@ export function formatFirebaseAuthError(err: unknown): string {
       return "Network unavailable. You can continue on this device and sync later.";
     case "auth/popup-closed-by-user":
       return "Google sign-in was cancelled.";
+    case "auth/popup-blocked":
+      return "Your browser blocked the Google sign-in popup. Allow popups for this site and try again.";
     default:
       return err instanceof Error ? err.message : String(err);
   }
@@ -110,6 +114,9 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
     if (!auth) {
       setAuthLoading(false);
       return;
+    }
+    if (!isTauri()) {
+      void getRedirectResult(auth).catch(() => {});
     }
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
@@ -232,7 +239,16 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
       return;
     }
 
-    await signInWithPopup(auth, new GoogleAuthProvider());
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code ?? "";
+      if (code === "auth/popup-blocked") {
+        await signInWithRedirect(auth, new GoogleAuthProvider());
+        return;
+      }
+      throw err;
+    }
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {

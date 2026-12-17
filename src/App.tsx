@@ -17,7 +17,7 @@ import {
   parseTimetableJson,
   prismToLapangPlans,
 } from "./lib/lapang/bridge";
-import { getNowTimeMY, getTodayMY } from "./lib/lapang/dates";
+import { getNowTimeMY, getTodayMY, type WeekdayIndex } from "./lib/lapang/dates";
 import { reshuffleAllPlans } from "./lib/lapang/schedule/multiPlan";
 import type { PlanRecord, TimetableData } from "./lib/lapang/schedule/types";
 import { useCloudSync } from "./lib/sync/syncEngine";
@@ -349,6 +349,40 @@ export function App() {
     await sync.pushNow();
   };
 
+  const handleMoveSession = async (
+    sessionId: string,
+    next: { date: string; start: string; end: string }
+  ) => {
+    const updated = sessions.map((s) =>
+      s.id === sessionId
+        ? {
+            ...s,
+            date: next.date,
+            start_time: next.start,
+            end_time: next.end,
+            updated_at: new Date().toISOString(),
+            rev: (s.rev ?? 1) + 1,
+          }
+        : s
+    );
+    const saved = await api.replaceScheduledSessions(updated);
+    setSessions(saved);
+    await sync.pushNow();
+  };
+
+  const handleMoveClass = async (
+    classId: string,
+    next: { day: WeekdayIndex; start: string; end: string }
+  ) => {
+    const nextTt: TimetableData = {
+      ...timetable,
+      classes: timetable.classes.map((c) =>
+        c.id === classId ? { ...c, day: next.day, start: next.start, end: next.end } : c
+      ),
+    };
+    await handleSaveTimetable(nextTt);
+  };
+
   const handleMoveTask = async (taskId: string, targetColId: string, newOrder: number) => {
     await api.moveTask(taskId, targetColId, newOrder);
     await reloadAll();
@@ -452,6 +486,8 @@ export function App() {
           onReshuffle={() => handleReshuffle()}
           onUpdateSessionStatus={handleUpdateSessionStatus}
           onApplyPlansSessions={handleApplyPlansSessions}
+          onMoveSession={handleMoveSession}
+          onMoveClass={handleMoveClass}
           onSaveTimetable={handleSaveTimetable}
           onStartFocus={(task, session) => setActiveFocus({ task, session })}
           onOpenImport={() => {
@@ -519,6 +555,8 @@ export function App() {
               onReshuffle={() => handleReshuffle()}
               onUpdateSessionStatus={handleUpdateSessionStatus}
               onApplyPlansSessions={handleApplyPlansSessions}
+              onMoveSession={handleMoveSession}
+              onMoveClass={handleMoveClass}
               onStartFocus={(task, session) => setActiveFocus({ task, session })}
               onToast={showToast}
             />

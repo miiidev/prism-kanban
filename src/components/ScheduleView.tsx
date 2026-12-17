@@ -1,24 +1,28 @@
-import { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
-  Calendar,
+  AlertTriangle,
+  Check,
   CheckCircle2,
-  Clock,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Play,
   RefreshCw,
   Share2,
   Sparkles,
+  X,
   Zap,
 } from "lucide-react";
-import { COURSE_COLORS } from "../lib/lapang/courseColors";
 import { exportPlansToIcs } from "../lib/lapang/calendar/ics";
+import { COURSE_COLORS, pickCourseColor } from "../lib/lapang/courseColors";
 import {
   addDays,
   formatDisplayDate,
+  formatDisplayTime,
   getNowTimeMY,
   getTodayMY,
   getWeekdayIndex,
+  type WeekdayIndex,
 } from "../lib/lapang/dates";
 import { getMalaysianHolidayName } from "../lib/lapang/holidays/malaysia";
 import { computeDayFreeBlocks } from "../lib/lapang/schedule/freeTime";
@@ -26,10 +30,23 @@ import { findMissedSessions } from "../lib/lapang/schedule/missed";
 import { listPullCandidatesForGap, pullNextSessionIntoGap } from "../lib/lapang/schedule/move";
 import { collectReservedSlotsFromPlans } from "../lib/lapang/schedule/multiPlan";
 import { QUICK_PICK_MINUTES, rankHeadStarts, rankQuickPicks } from "../lib/lapang/schedule/quickPick";
-import { durationMinutes } from "../lib/lapang/schedule/time";
+import { durationHours, durationMinutes, minutesToTime, timeToMinutes } from "../lib/lapang/schedule/time";
 import type { PlanRecord, TimetableData } from "../lib/lapang/schedule/types";
 import { buildWhatsAppSummary } from "../lib/lapang/whatsappSummary";
 import type { ScheduledSession, Task } from "../types";
+import {
+  EditModeBanner,
+  EditScheduleButton,
+  scheduleBlockStateClass,
+  useScheduleEditMode,
+} from "./lapang/EditMode";
+import { SlidingSegmented } from "./lapang/SlidingSegmented";
+
+const PX_PER_HOUR_NOW = 48;
+const TOP_PAD_NOW = 16;
+const PX_PER_HOUR_WEEK = 34;
+const SHORT_WD = ["M", "T", "W", "T", "F", "S", "S"] as const;
+const GRID_HOURS = [8, 10, 12, 14, 16, 18, 20, 22] as const;
 
 interface ScheduleViewProps {
   plans: PlanRecord[];
@@ -38,11 +55,28 @@ interface ScheduleViewProps {
   onReshuffle: () => Promise<void>;
   onUpdateSessionStatus: (sessionId: string, status: "done" | "planned" | "missed") => Promise<void>;
   onApplyPlansSessions: (updatedPlans: PlanRecord[]) => Promise<void>;
+  onMoveSession: (sessionId: string, next: { date: string; start: string; end: string }) => Promise<void>;
+  onMoveClass: (classId: string, next: { day: WeekdayIndex; start: string; end: string }) => Promise<void>;
   onStartFocus: (task: Task, session?: ScheduledSession) => void;
   onToast: (msg: string) => void;
 }
 
-const WEEKDAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function formatDurationLabel(start: string, end: string): string {
+  const mins = durationMinutes(start, end);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
+
+function formatWeekRange(start: string, end: string): string {
+  const [, startDay, startMonth] = formatDisplayDate(start).split(" ");
+  const [, endDay, endMonth] = formatDisplayDate(end).split(" ");
+  return startMonth === endMonth
+    ? `${startDay}–${endDay} ${endMonth}`
+    : `${startDay} ${startMonth} – ${endDay} ${endMonth}`;
+}
 
 export function ScheduleView({
   plans,
@@ -51,67 +85,162 @@ export function ScheduleView({
   onReshuffle,
   onUpdateSessionStatus,
   onApplyPlansSessions,
+  onMoveSession,
+  onMoveClass,
   onStartFocus,
   onToast,
 }: ScheduleViewProps) {
   const [subView, setSubView] = useState<"now" | "week">("now");
+  const [scheduleMode, setScheduleMode] = useState<"timeline" | "list">("timeline");
+  const [spanMode, setSpanMode] = useState<"3d" | "7d">(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "3d" : "7d"
+  );
+  const [anchorDate, setAnchorDate] = useState<string>(() => getTodayMY());
+  const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [quickMin, setQuickMin] = useState<number>(45);
   const [reshuffling, setReshuffling] = useState(false);
   const [pullGapKey, setPullGapKey] = useState<string | null>(null);
+  const { isEditing, toggleEditing } = useScheduleEditMode();
+
+  const weekGridRef = useRef<HTMLDivElement | null>(null);
+
+  // Vertical drag state for Now timeline
+  const [nowDrag, setNowDrag] = useState<{
+    kind: "class" | "session";
+    id: string;
+    pointerId: number;
+    startClientY: number;
+    origStartMin: number;
+    origEndMin: number;
+    deltaMin: number;
+    moved: boolean;
+    label: string;
+  } | null>(null);
+
+  // 2D drag state for Week timegrid
+  const [weekDrag, setWeekDrag] = useState<{
+    kind: "class" | "session";
+    id: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    colWidth: number;
+    origColIdx: number;
+    origDate: string;
+    origDay: WeekdayIndex;
+    origStartMin: number;
+    origEndMin: number;
+    deltaCols: number;
+    deltaMin: number;
+    moved: boolean;
+    label: string;
+  } | null>(null);
+
+  const [prevEditing, setPrevEditing] = useState(isEditing);
+  if (prevEditing !== isEditing) {
+    setPrevEditing(isEditing);
+    if (!isEditing) {
+      setNowDrag(null);
+      setWeekDrag(null);
+    }
+  }
 
   const today = getTodayMY();
   const now = getNowTimeMY();
+  const weekday = getWeekdayIndex(today);
   const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
-  // Flatten all upcoming sessions
-  const allIndexed = useMemo(() => {
-    const out: Array<{
-      plan: PlanRecord;
-      stepId: string;
-      stepTitle: string;
-      sessionId: string;
-      date: string;
-      start: string;
-      end: string;
-      done: boolean;
-    }> = [];
-    for (const plan of plans) {
-      for (const step of plan.data.steps) {
-        for (const s of step.sessions) {
-          out.push({
+  const allFlattenedSessions = useMemo(
+    () =>
+      plans.flatMap((plan) => {
+        const colorKey = plan.data.color ?? "teal";
+        const token = COURSE_COLORS[colorKey];
+        const label = plan.data.shortLabel ?? plan.title;
+        const dueDate = plan.data.deliverables[0]?.due_date ?? null;
+        return plan.data.steps.flatMap((step) =>
+          step.sessions.map((session) => ({
             plan,
+            planId: plan.id,
+            planTitle: plan.title,
+            shortLabel: label,
+            color: token,
+            dueDate,
             stepId: step.id,
             stepTitle: step.title,
-            sessionId: s.id,
-            date: s.date,
-            start: s.start,
-            end: s.end,
-            done: s.done,
-          });
-        }
-      }
-    }
-    return out.sort((a, b) =>
-      a.date === b.date ? a.start.localeCompare(b.start) : a.date.localeCompare(b.date)
-    );
-  }, [plans]);
-
-  const upNext = useMemo(() => {
-    return allIndexed.find(
-      (x) => !x.done && (x.date > today || (x.date === today && x.end > now))
-    );
-  }, [allIndexed, today, now]);
-
-  const missedSessions = useMemo(
-    () => findMissedSessions({ plans, today, now }),
-    [plans, today, now]
+            session,
+          }))
+        );
+      }),
+    [plans]
   );
 
+  const todaysSessions = useMemo(
+    () =>
+      allFlattenedSessions
+        .filter((s) => s.session.date === today)
+        .sort((a, b) => a.session.start.localeCompare(b.session.start)),
+    [allFlattenedSessions, today]
+  );
+
+  const todaysClasses = useMemo(
+    () =>
+      timetable.classes
+        .filter((c) => c.day === weekday)
+        .sort((a, b) => a.start.localeCompare(b.start)),
+    [timetable.classes, weekday]
+  );
+
+  const reservedSlots = useMemo(() => collectReservedSlotsFromPlans(plans), [plans]);
+
+  const todaysFreeGaps = useMemo(
+    () =>
+      computeDayFreeBlocks({
+        date: today,
+        timetable,
+        today,
+        now,
+        reserved: reservedSlots,
+        minBlockMinutes: 45,
+      }),
+    [today, timetable, now, reservedSlots]
+  );
+
+  const { startHour, endHour } = useMemo(() => {
+    let minHr = Math.floor(timeToMinutes(timetable.studyWindow.start) / 60);
+    let maxHr = Math.ceil(timeToMinutes(timetable.studyWindow.end) / 60);
+    for (const c of todaysClasses) {
+      minHr = Math.min(minHr, Math.floor(timeToMinutes(c.start) / 60));
+      maxHr = Math.max(maxHr, Math.ceil(timeToMinutes(c.end) / 60));
+    }
+    for (const s of todaysSessions) {
+      minHr = Math.min(minHr, Math.floor(timeToMinutes(s.session.start) / 60));
+      maxHr = Math.max(maxHr, Math.ceil(timeToMinutes(s.session.end) / 60));
+    }
+    return {
+      startHour: Math.max(6, Math.min(minHr, 9)),
+      endHour: Math.min(24, Math.max(maxHr, 21)),
+    };
+  }, [timetable.studyWindow.start, timetable.studyWindow.end, todaysClasses, todaysSessions]);
+
+  const upNext = useMemo(
+    () =>
+      allFlattenedSessions
+        .filter(
+          (x) => !x.session.done && (x.session.date > today || (x.session.date === today && x.session.end > now))
+        )
+        .sort((a, b) =>
+          a.session.date === b.session.date
+            ? a.session.start.localeCompare(b.session.start)
+            : a.session.date.localeCompare(b.session.date)
+        )[0],
+    [allFlattenedSessions, today, now]
+  );
+
+  const missedSessions = useMemo(() => findMissedSessions({ plans, today, now }), [plans, today, now]);
   const quickPicks = useMemo(
-    () => rankQuickPicks({ plans, minutes: quickMin, today, now }).slice(0, 3),
+    () => rankQuickPicks({ plans, minutes: quickMin, today, now }).slice(0, 4),
     [plans, quickMin, today, now]
   );
-
   const headStarts = useMemo(
     () =>
       quickPicks.length === 0
@@ -120,94 +249,53 @@ export function ScheduleView({
     [plans, quickMin, today, now, quickPicks.length]
   );
 
-  const todayWeekday = getWeekdayIndex(today);
-  const todayHoliday = timetable.skipMalaysianHolidays ? getMalaysianHolidayName(today) : null;
-
-  const todayTimeline = useMemo(() => {
-    const reserved = collectReservedSlotsFromPlans(plans);
-    const freeGaps = computeDayFreeBlocks({
-      date: today,
-      timetable,
-      today,
-      now,
-      reserved,
-    });
-
-    type TimelineItem =
-      | {
-          kind: "class";
-          id: string;
-          start: string;
-          end: string;
-          title: string;
-          venue?: string;
-        }
-      | {
-          kind: "study";
-          id: string;
-          start: string;
-          end: string;
-          title: string;
-          courseLabel: string;
-          colorKey: NonNullable<PlanRecord["data"]["color"]>;
-          done: boolean;
-          stepId: string;
-        }
-      | {
-          kind: "gap";
-          id: string;
-          start: string;
-          end: string;
-          durationMin: number;
-        };
-
-    const items: TimelineItem[] = [];
-    for (const cls of timetable.classes) {
-      if (cls.day === todayWeekday) {
-        items.push({
-          kind: "class",
-          id: `cls_${cls.id}`,
-          start: cls.start,
-          end: cls.end,
-          title: cls.name,
-          venue: cls.venue,
-        });
-      }
-    }
-    for (const s of allIndexed) {
-      if (s.date === today) {
-        items.push({
-          kind: "study",
-          id: s.sessionId,
-          start: s.start,
-          end: s.end,
-          title: s.stepTitle,
-          courseLabel: s.plan.data.shortLabel ?? s.plan.title,
-          colorKey: s.plan.data.color ?? "teal",
-          done: s.done,
-          stepId: s.stepId,
-        });
-      }
-    }
-    for (const g of freeGaps) {
-      if (g.durationMin >= 30) {
-        items.push({
-          kind: "gap",
-          id: `gap_${g.start}_${g.end}`,
-          start: g.start,
-          end: g.end,
-          durationMin: g.durationMin,
-        });
-      }
-    }
-
-    return items.sort((a, b) => a.start.localeCompare(b.start));
-  }, [plans, timetable, today, now, todayWeekday, allIndexed]);
-
-  const weekDates = useMemo(
-    () => Array.from({ length: 7 }, (_, i) => addDays(today, i)),
-    [today]
+  // Week calculations
+  const weekMonday = useMemo(() => addDays(anchorDate, -getWeekdayIndex(anchorDate)), [anchorDate]);
+  const weekDates = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekMonday, i)), [weekMonday]);
+  const visibleDates = useMemo(
+    () => (spanMode === "7d" ? weekDates : [anchorDate, addDays(anchorDate, 1), addDays(anchorDate, 2)]),
+    [spanMode, weekDates, anchorDate]
   );
+
+  const dueDateSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of plans) {
+      for (const d of p.data.deliverables) {
+        if (d.due_date) s.add(d.due_date);
+      }
+    }
+    return s;
+  }, [plans]);
+
+  const weekStats = useMemo(() => {
+    let slottedHrs = 0;
+    for (const p of plans) {
+      for (const st of p.data.steps) {
+        for (const sess of st.sessions) {
+          if (sess.date >= weekDates[0] && sess.date <= weekDates[6]) {
+            slottedHrs += durationHours(sess.start, sess.end);
+          }
+        }
+      }
+    }
+    let freeMin = 0;
+    for (const d of weekDates) {
+      if (d < today) continue;
+      const blocks = computeDayFreeBlocks({ date: d, timetable, today, now, reserved: reservedSlots });
+      freeMin += blocks.reduce((acc, b) => acc + b.durationMin, 0);
+    }
+    return {
+      slottedHrs: Math.round(slottedHrs * 10) / 10,
+      lapangHrs: Math.round((freeMin / 60) * 10) / 10,
+    };
+  }, [plans, weekDates, today, now, timetable, reservedSlots]);
+
+  const doneCount = todaysSessions.filter((s) => s.session.done).length;
+  const allTodayDone = todaysSessions.length > 0 && doneCount === todaysSessions.length;
+  const todaysRemainingLapangHours = useMemo(() => {
+    const mins = todaysFreeGaps.reduce((acc, g) => acc + g.durationMin, 0);
+    return Math.round((mins / 60) * 10) / 10;
+  }, [todaysFreeGaps]);
 
   const handleReshuffleClick = async () => {
     setReshuffling(true);
@@ -237,12 +325,14 @@ export function ScheduleView({
       onToast("No assignment plans to summarize yet");
       return;
     }
-    const text = buildWhatsAppSummary(targetPlan, today);
-    await navigator.clipboard?.writeText(text);
+    await navigator.clipboard?.writeText(buildWhatsAppSummary(targetPlan, today));
     onToast("Copied WhatsApp summary to clipboard");
   };
 
-  const launchFocusForStep = (stepId: string, session?: { id: string; date: string; start: string; end: string; done: boolean }) => {
+  const launchFocusForStep = (
+    stepId: string,
+    session?: { id: string; date: string; start: string; end: string; done: boolean }
+  ) => {
     const task = taskById.get(stepId);
     if (!task) {
       onToast("Task not found for focus session");
@@ -263,695 +353,1163 @@ export function ScheduleView({
     onStartFocus(task, sessRecord);
   };
 
+  // Now Timeline Vertical Drag Handlers
+  const minToY = (mins: number) => TOP_PAD_NOW + ((mins - startHour * 60) / 60) * PX_PER_HOUR_NOW;
+  const timelineHeightPx = minToY(endHour * 60) + TOP_PAD_NOW;
+  const nowHours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i);
+  const nowMin = timeToMinutes(now);
+  const showNowLine = nowMin >= startHour * 60 && nowMin <= endHour * 60;
+  const nowY = minToY(nowMin);
+
+  function beginNowDrag(
+    e: React.PointerEvent<HTMLButtonElement>,
+    info: { kind: "class" | "session"; id: string; start: string; end: string; label: string }
+  ) {
+    if (!isEditing || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setNowDrag({
+      ...info,
+      pointerId: e.pointerId,
+      startClientY: e.clientY,
+      origStartMin: timeToMinutes(info.start),
+      origEndMin: timeToMinutes(info.end),
+      deltaMin: 0,
+      moved: false,
+    });
+  }
+
+  function updateNowDrag(e: React.PointerEvent<HTMLButtonElement>) {
+    if (!nowDrag || nowDrag.pointerId !== e.pointerId) return;
+    const rawDy = e.clientY - nowDrag.startClientY;
+    const isMoved = nowDrag.moved || Math.abs(rawDy) >= 6;
+    if (!isMoved) return;
+    const rawDelta = Math.round((rawDy / PX_PER_HOUR_NOW) * 4) * 15;
+    const clamped = Math.max(
+      startHour * 60 - nowDrag.origStartMin,
+      Math.min(endHour * 60 - nowDrag.origEndMin, rawDelta)
+    );
+    if (clamped !== nowDrag.deltaMin || !nowDrag.moved) {
+      setNowDrag((p) => (p ? { ...p, deltaMin: clamped, moved: true } : null));
+    }
+  }
+
+  async function finishNowDrag(e: React.PointerEvent<HTMLButtonElement>, onTap: () => void) {
+    if (!nowDrag || nowDrag.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const snap = nowDrag;
+    setNowDrag(null);
+    if (!isEditing) return;
+    if (!snap.moved || snap.deltaMin === 0) {
+      if (!snap.moved) onTap();
+      return;
+    }
+    const newStart = minutesToTime(snap.origStartMin + snap.deltaMin);
+    const newEnd = minutesToTime(snap.origEndMin + snap.deltaMin);
+    if (snap.kind === "class") {
+      await onMoveClass(snap.id, { day: weekday, start: newStart, end: newEnd });
+    } else {
+      await onMoveSession(snap.id, { date: today, start: newStart, end: newEnd });
+    }
+    onToast(`Moved "${snap.label}" to ${formatDisplayTime(newStart)} – ${formatDisplayTime(newEnd)}`);
+  }
+
+  // Week 2D Drag Handlers
+  function beginWeekDrag(
+    e: React.PointerEvent<HTMLButtonElement>,
+    info: {
+      kind: "class" | "session";
+      id: string;
+      colIdx: number;
+      date: string;
+      day: WeekdayIndex;
+      start: string;
+      end: string;
+      label: string;
+    }
+  ) {
+    if (!isEditing || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const gridW = weekGridRef.current?.getBoundingClientRect().width ?? 340;
+    const colWidth = Math.max(40, (gridW - 46) / visibleDates.length);
+    setWeekDrag({
+      kind: info.kind,
+      id: info.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      colWidth,
+      origColIdx: info.colIdx,
+      origDate: info.date,
+      origDay: info.day,
+      origStartMin: timeToMinutes(info.start),
+      origEndMin: timeToMinutes(info.end),
+      deltaCols: 0,
+      deltaMin: 0,
+      moved: false,
+      label: info.label,
+    });
+  }
+
+  function updateWeekDrag(e: React.PointerEvent<HTMLButtonElement>) {
+    if (!weekDrag || weekDrag.pointerId !== e.pointerId) return;
+    const rawDx = e.clientX - weekDrag.startClientX;
+    const rawDy = e.clientY - weekDrag.startClientY;
+    const isMoved = weekDrag.moved || Math.abs(rawDx) >= 6 || Math.abs(rawDy) >= 6;
+    if (!isMoved) return;
+    const rawCols = Math.round(rawDx / weekDrag.colWidth);
+    const clampedCols = Math.max(
+      -weekDrag.origColIdx,
+      Math.min(visibleDates.length - 1 - weekDrag.origColIdx, rawCols)
+    );
+    const rawDelta = Math.round((rawDy / PX_PER_HOUR_WEEK) * 4) * 15;
+    const clampedDelta = Math.max(
+      8 * 60 - weekDrag.origStartMin,
+      Math.min(22 * 60 - weekDrag.origEndMin, rawDelta)
+    );
+    if (
+      clampedCols !== weekDrag.deltaCols ||
+      clampedDelta !== weekDrag.deltaMin ||
+      !weekDrag.moved
+    ) {
+      setWeekDrag((p) =>
+        p ? { ...p, deltaCols: clampedCols, deltaMin: clampedDelta, moved: true } : null
+      );
+    }
+  }
+
+  async function finishWeekDrag(e: React.PointerEvent<HTMLButtonElement>, onTap: () => void) {
+    if (!weekDrag || weekDrag.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const snap = weekDrag;
+    setWeekDrag(null);
+    if (!isEditing) return;
+    if (!snap.moved || (snap.deltaCols === 0 && snap.deltaMin === 0)) {
+      if (!snap.moved) onTap();
+      return;
+    }
+    const targetDate = visibleDates[snap.origColIdx + snap.deltaCols] ?? snap.origDate;
+    const targetDay = getWeekdayIndex(targetDate);
+    const newStart = minutesToTime(snap.origStartMin + snap.deltaMin);
+    const newEnd = minutesToTime(snap.origEndMin + snap.deltaMin);
+    if (snap.kind === "class") {
+      await onMoveClass(snap.id, { day: targetDay, start: newStart, end: newEnd });
+    } else {
+      await onMoveSession(snap.id, { date: targetDate, start: newStart, end: newEnd });
+    }
+    onToast(`Moved "${snap.label}" to ${formatDisplayDate(targetDate)} ${formatDisplayTime(newStart)}`);
+  }
+
+  const listEntries = [
+    ...todaysClasses.map((c) => ({
+      kind: "class" as const,
+      id: c.id,
+      start: c.start,
+      end: c.end,
+      title: c.name,
+      venue: c.venue,
+      color: c.color,
+    })),
+    ...todaysSessions.map((item) => ({
+      kind: "session" as const,
+      id: item.session.id,
+      start: item.session.start,
+      end: item.session.end,
+      item,
+    })),
+    ...todaysFreeGaps.map((g, idx) => ({
+      kind: "gap" as const,
+      id: `gap_${idx}_${g.start}`,
+      start: g.start,
+      end: g.end,
+    })),
+  ].sort((a, b) => a.start.localeCompare(b.start));
+
   return (
     <div className="flex-1 overflow-y-auto p-4 md:p-6">
-      <div className="max-w-5xl mx-auto space-y-5">
-        {/* Header Bar */}
+      <div className="max-w-5xl mx-auto space-y-4">
+        {/* Lapang Header Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-semibold" style={{ color: "var(--color-text-primary)" }}>
-              {subView === "now" ? "Schedule · Today" : "Schedule · Next 7 Days"}
-            </h1>
-            <p className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
-              {formatDisplayDate(today)} · Deterministic free-gap allocation
-              {todayHoliday ? ` · Holiday: ${todayHoliday}` : ""}
+            <p className="font-mono text-[11px] font-semibold tracking-widest text-teal-dark uppercase">
+              {formatDisplayDate(today)}
             </p>
+            <h1 className="mt-0.5 text-2xl font-extrabold tracking-[-0.02em] text-ink">
+              {subView === "now" ? "Today's Lapang" : "Week Plan"}
+            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Now | Week 7D */}
-            <div
-              className="flex items-center p-0.5 rounded-lg border"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-subtle)",
-              }}
+            <SlidingSegmented
+              size="sm"
+              value={subView}
+              onChange={setSubView}
+              options={[
+                { value: "now", label: "Now" },
+                { value: "week", label: "Week" },
+              ]}
+            />
+
+            <button
+              type="button"
+              onClick={() => setQuickPickOpen(true)}
+              className="pressable inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full border border-lemon bg-lemon-soft px-3.5 py-1.5 text-xs font-bold text-lemon-ink hover:brightness-[0.97]"
             >
-              {(
-                [
-                  { id: "now", label: "Now" },
-                  { id: "week", label: "Week 7D" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setSubView(tab.id)}
-                  className="px-3 py-1 rounded-md text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor:
-                      subView === tab.id ? "var(--color-accent-primary)" : "transparent",
-                    color:
-                      subView === tab.id
-                        ? "var(--color-text-on-accent)"
-                        : "var(--color-text-secondary)",
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+              <Zap className="h-3.5 w-3.5" />
+              <span>I have time</span>
+            </button>
 
             <button
               type="button"
               onClick={handleReshuffleClick}
               disabled={reshuffling}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors hover:brightness-110 disabled:opacity-60"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-default)",
-                color: "var(--color-text-primary)",
-              }}
+              aria-label="Reshuffle"
+              className="pressable inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-muted disabled:opacity-60"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${reshuffling ? "animate-spin" : ""}`} />
-              <span>Reshuffle</span>
+              <RefreshCw className={`h-3.5 w-3.5 text-teal-dark ${reshuffling ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Reshuffle</span>
             </button>
 
             <button
               type="button"
               onClick={handleExportIcs}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors hover:brightness-110"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-subtle)",
-                color: "var(--color-text-secondary)",
-              }}
+              title="Export .ics calendar"
+              className="pressable inline-flex min-h-[36px] items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-muted"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export .ics</span>
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">.ics</span>
             </button>
 
             <button
               type="button"
               onClick={handleCopyWhatsApp}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors hover:brightness-110"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-subtle)",
-                color: "var(--color-text-secondary)",
-              }}
+              title="Copy WhatsApp summary"
+              className="pressable inline-flex min-h-[36px] items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-muted"
             >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>WhatsApp</span>
+              <Share2 className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">WhatsApp</span>
             </button>
           </div>
         </div>
 
         {subView === "now" ? (
           <div className="space-y-4">
-            {/* Missed Session Check-in */}
+            {/* Zero-Guilt Missed Session Strip */}
             {missedSessions.length > 0 && (
-              <div
-                className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
-                style={{
-                  backgroundColor: "var(--urgent-bg)",
-                  borderColor: "var(--urgent-border)",
-                }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <AlertCircle className="w-4 h-4 shrink-0" style={{ color: "var(--urgent)" }} />
-                  <div>
-                    <div className="text-xs font-semibold" style={{ color: "var(--urgent-ink)" }}>
-                      {missedSessions.length} past study block{missedSessions.length === 1 ? "" : "s"} unchecked
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--urgent-ink)" }}>
-                      Latest: {missedSessions[0].stepTitle} ({formatDisplayDate(missedSessions[0].date)} {missedSessions[0].start})
-                    </div>
-                  </div>
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-urgent-border bg-urgent-bg px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs text-urgent-ink">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-urgent" />
+                  <span>
+                    {missedSessions.length} past session(s) missed — latest:{" "}
+                    <strong>{missedSessions[0].stepTitle}</strong>
+                  </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onUpdateSessionStatus(missedSessions[0].sessionId, "done")}
-                    className="px-2.5 py-1 rounded-md text-xs font-medium"
-                    style={{
-                      backgroundColor: "var(--color-bg-surface)",
-                      color: "var(--color-text-primary)",
-                    }}
+                    className="pressable rounded-lg border border-urgent-border bg-surface px-2.5 py-1 text-xs font-bold text-ink"
                   >
                     Mark Done
                   </button>
                   <button
                     type="button"
                     onClick={handleReshuffleClick}
-                    className="px-2.5 py-1 rounded-md text-xs font-medium"
-                    style={{
-                      backgroundColor: "var(--urgent)",
-                      color: "#ffffff",
-                    }}
+                    className="pressable rounded-lg bg-urgent px-2.5 py-1 text-xs font-bold text-white"
                   >
-                    Reshuffle Missed
+                    Fix now
                   </button>
                 </div>
-              </div>
+              </section>
             )}
 
-            {/* Top Grid: Up Next + Lemon Quick Pick */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Up Next Hero Card */}
-              <div
-                className="p-4 rounded-xl border flex flex-col justify-between gap-4"
-                style={{
-                  backgroundColor: "var(--color-bg-surface)",
-                  borderColor: "var(--color-border-subtle)",
-                }}
-              >
-                <div className="flex items-center justify-between">
-                  <span
-                    className="text-[11px] font-mono uppercase tracking-wider"
-                    style={{ color: "var(--color-accent-text)" }}
-                  >
-                    Up Next
-                  </span>
-                  {upNext && (
-                    <span className="text-xs font-mono" style={{ color: "var(--color-text-secondary)" }}>
-                      {upNext.date === today ? "Today" : formatDisplayDate(upNext.date)} · {upNext.start}–{upNext.end}
-                    </span>
-                  )}
+            {/* Day-Complete Celebration Banner */}
+            {allTodayDone && (
+              <section className="flex items-center gap-3.5 rounded-[14px] border-[1.5px] border-teal bg-teal-soft px-4 py-3.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-teal text-on-brand">
+                  <Check className="h-5 w-5 stroke-[2.5]" />
                 </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-teal-dark">
+                    All {todaysSessions.length} session(s) done for {formatDisplayDate(today)}
+                  </p>
+                  <p className="text-xs font-medium text-ink">
+                    {todaysRemainingLapangHours > 0
+                      ? `You earned ${todaysRemainingLapangHours}h of guilt-free lapang today.`
+                      : "Everything scheduled for today is wrapped up."}
+                  </p>
+                </div>
+              </section>
+            )}
 
-                {upNext ? (
-                  <>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{
-                            backgroundColor:
-                              COURSE_COLORS[upNext.plan.data.color ?? "teal"].dot,
-                          }}
-                        />
-                        <span className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-                          {upNext.plan.data.shortLabel ?? upNext.plan.title}
-                        </span>
-                      </div>
-                      <div className="text-base font-semibold" style={{ color: "var(--color-text-primary)" }}>
-                        {upNext.stepTitle}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-xs font-mono" style={{ color: "var(--color-text-muted)" }}>
-                        {durationMinutes(upNext.start, upNext.end)} min block
+            {/* Up Next Hero Card */}
+            <section className="rounded-2xl border border-line bg-surface p-4 flex flex-wrap items-center justify-between gap-4">
+              {upNext ? (
+                <>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: upNext.color.dot }}
+                      />
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-teal-dark">
+                        Up Next · {upNext.session.date === today ? "Today" : formatDisplayDate(upNext.session.date)}{" "}
+                        {formatDisplayTime(upNext.session.start)}–{formatDisplayTime(upNext.session.end)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          launchFocusForStep(upNext.stepId, {
-                            id: upNext.sessionId,
-                            date: upNext.date,
-                            start: upNext.start,
-                            end: upNext.end,
-                            done: upNext.done,
-                          })
-                        }
-                        className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-opacity hover:opacity-90"
-                        style={{
-                          backgroundColor: "var(--color-accent-primary)",
-                          color: "var(--color-text-on-accent)",
-                        }}
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>Start Focus</span>
-                      </button>
                     </div>
-                  </>
-                ) : (
-                  <div className="py-4 text-xs" style={{ color: "var(--color-text-secondary)" }}>
-                    All scheduled tasks are complete or unscheduled. Click <strong>Reshuffle</strong> or add a due date to an assignment.
+                    <h2 className="text-base font-extrabold text-ink truncate">{upNext.stepTitle}</h2>
+                    <p className="text-xs text-ink-secondary truncate">
+                      {upNext.shortLabel} · {formatDurationLabel(upNext.session.start, upNext.session.end)}
+                    </p>
                   </div>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => launchFocusForStep(upNext.stepId, upNext.session)}
+                    className="pressable inline-flex min-h-[42px] items-center gap-2 rounded-[10px] bg-teal px-4 py-2 text-xs font-bold text-on-brand hover:bg-teal-hover"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>Start Focus</span>
+                  </button>
+                </>
+              ) : (
+                <p className="text-xs text-ink-secondary">
+                  No upcoming scheduled study blocks. Click <strong>Reshuffle</strong> or add a due date to an assignment.
+                </p>
+              )}
+            </section>
 
-              {/* Lemon "I have time" Quick Pick */}
-              <div
-                className="p-4 rounded-xl border space-y-3"
-                style={{
-                  backgroundColor: "var(--color-bg-surface)",
-                  borderColor: "var(--color-border-subtle)",
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: "var(--accent-lemon-soft)",
-                        color: "var(--accent-lemon-ink)",
-                      }}
-                    >
-                      <Zap className="w-3 h-3" />
-                      I have time
-                    </span>
-                    <span className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
-                      Quick-win picker
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_PICK_MINUTES.map((m) => {
-                    const active = quickMin === m;
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setQuickMin(m)}
-                        className="px-2.5 py-1 rounded-md border text-xs font-mono transition-colors"
-                        style={{
-                          backgroundColor: active ? "var(--accent-lemon)" : "var(--color-bg-chrome)",
-                          borderColor: active ? "var(--accent-lemon)" : "var(--color-border-subtle)",
-                          color: active ? "#1f1900" : "var(--color-text-secondary)",
-                          fontWeight: active ? 600 : 400,
-                        }}
-                      >
-                        {m}m
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="space-y-1.5">
-                  {quickPicks.map((qp) => (
-                    <div
-                      key={qp.sessionId}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--color-bg-chrome)",
-                        borderColor: "var(--color-border-subtle)",
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium truncate" style={{ color: "var(--color-text-primary)" }}>
-                          {qp.stepTitle}
-                        </div>
-                        <div className="text-[11px] font-mono" style={{ color: "var(--color-text-muted)" }}>
-                          {qp.planLabel} · {qp.durMin}m
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          launchFocusForStep(qp.stepId, {
-                            id: qp.sessionId,
-                            date: qp.date,
-                            start: qp.start,
-                            end: qp.end,
-                            done: qp.done,
-                          })
-                        }
-                        className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                        style={{
-                          backgroundColor: "var(--color-accent-primary)",
-                          color: "var(--color-text-on-accent)",
-                        }}
-                      >
-                        Focus
-                      </button>
-                    </div>
-                  ))}
-                  {quickPicks.length === 0 &&
-                    headStarts.map((hs) => (
-                      <div
-                        key={hs.sessionId}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border"
-                        style={{
-                          backgroundColor: "var(--color-bg-chrome)",
-                          borderColor: "var(--color-border-subtle)",
-                        }}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium truncate" style={{ color: "var(--color-text-primary)" }}>
-                            Head start: {hs.stepTitle}
-                          </div>
-                          <div className="text-[11px] font-mono" style={{ color: "var(--color-text-muted)" }}>
-                            {hs.planLabel} · {quickMin}m slice
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => launchFocusForStep(hs.stepId)}
-                          className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                          style={{
-                            backgroundColor: "var(--accent-lemon)",
-                            color: "#1f1900",
-                          }}
-                        >
-                          Start
-                        </button>
-                      </div>
-                    ))}
-                  {quickPicks.length === 0 && headStarts.length === 0 && (
-                    <div className="text-xs py-2" style={{ color: "var(--color-text-muted)" }}>
-                      No upcoming blocks match right now.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Today's Timeline */}
-            <div
-              className="p-4 rounded-xl border space-y-3"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-subtle)",
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
-                  <Clock className="w-4 h-4" style={{ color: "var(--color-accent-text)" }} />
-                  <span>Today’s Timeline</span>
-                </div>
-                <span className="text-[11px] font-mono" style={{ color: "var(--color-text-muted)" }}>
-                  Window {timetable.studyWindow.start}–{timetable.studyWindow.end}
+            {/* TODAY'S TIMELINE Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="font-mono text-[11px] font-bold tracking-widest text-ink-secondary uppercase">
+                  TODAY&apos;S TIMELINE
+                </h2>
+                <span className="font-mono text-[11px] font-medium text-ink-subtle">
+                  {doneCount}/{todaysSessions.length} done · {timetable.maxHoursPerDay}h cap
                 </span>
               </div>
 
-              {todayTimeline.length === 0 ? (
-                <div className="py-6 text-center text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  {todayHoliday
-                    ? `Public holiday (${todayHoliday}) — rest day enabled in Timetable settings.`
-                    : "No classes, study sessions, or remaining free gaps left today."}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {todayTimeline.map((item) => {
-                    if (item.kind === "class") {
-                      return (
-                        <div
-                          key={item.id}
-                          className="flex items-center justify-between px-3 py-2.5 rounded-lg border"
-                          style={{
-                            backgroundColor: "var(--class-bg)",
-                            borderColor: "var(--class-border)",
-                          }}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="text-xs font-mono shrink-0" style={{ color: "var(--class-ink)" }}>
-                              {item.start}–{item.end}
-                            </span>
-                            <span className="text-xs font-medium truncate" style={{ color: "var(--class-ink)" }}>
-                              {item.title}
-                            </span>
-                          </div>
-                          {item.venue && (
-                            <span className="text-[11px] font-mono shrink-0" style={{ color: "var(--class-ink)" }}>
-                              {item.venue}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    }
+              <div className="flex items-center gap-1.5">
+                {scheduleMode === "timeline" && (
+                  <EditScheduleButton size="sm" isEditing={isEditing} onToggle={toggleEditing} />
+                )}
+                <SlidingSegmented
+                  size="sm"
+                  value={scheduleMode}
+                  onChange={setScheduleMode}
+                  options={[
+                    { value: "timeline", label: "Timeline" },
+                    { value: "list", label: "List" },
+                  ]}
+                />
+              </div>
+            </div>
 
-                    if (item.kind === "study") {
-                      const pal = COURSE_COLORS[item.colorKey];
-                      return (
-                        <div
-                          key={item.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border"
-                          style={{
-                            backgroundColor: pal.bg,
-                            borderColor: pal.border,
-                            opacity: item.done ? 0.6 : 1,
-                          }}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateSessionStatus(item.id, item.done ? "planned" : "done")
-                              }
-                              className="shrink-0"
-                            >
-                              <CheckCircle2
-                                className="w-4 h-4"
-                                style={{ color: item.done ? pal.dot : "var(--color-text-muted)" }}
-                              />
-                            </button>
-                            <span className="text-xs font-mono shrink-0" style={{ color: pal.ink }}>
-                              {item.start}–{item.end}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold truncate" style={{ color: pal.ink }}>
-                                {item.title}
-                              </div>
-                              <div className="text-[11px] truncate" style={{ color: pal.ink }}>
-                                {item.courseLabel}
-                              </div>
-                            </div>
-                          </div>
-                          {!item.done && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                launchFocusForStep(item.stepId, {
-                                  id: item.id,
-                                  date: today,
-                                  start: item.start,
-                                  end: item.end,
-                                  done: item.done,
-                                })
-                              }
-                              className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                              style={{
-                                backgroundColor: "var(--color-accent-primary)",
-                                color: "var(--color-text-on-accent)",
-                              }}
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>Focus</span>
-                            </button>
-                          )}
-                        </div>
-                      );
-                    }
+            {isEditing && scheduleMode === "timeline" && (
+              <EditModeBanner message="Drag a block up or down to move it. Moving a class changes it for every week." />
+            )}
 
-                    // Dashed Lapang Free Gap
-                    const candidates =
-                      pullGapKey === item.id
-                        ? listPullCandidatesForGap({
-                            plans,
-                            timetable,
-                            gapDate: today,
-                            gapStart: item.start,
-                            gapEnd: item.end,
-                            today,
-                            now,
-                          }).slice(0, 4)
-                        : [];
+            {scheduleMode === "timeline" ? (
+              <div className="overflow-hidden rounded-[14px] border border-line bg-surface">
+                <div style={{ height: `${timelineHeightPx}px` }} className="relative w-full">
+                  <div className="pointer-events-none absolute inset-y-0 left-[54px] w-px bg-muted" />
 
+                  {nowHours.map((hr) => {
+                    const y = minToY(hr * 60);
+                    const hidesLabel = showNowLine && Math.abs(nowMin - hr * 60) < 22;
                     return (
-                      <div key={item.id} className="space-y-1.5">
-                        <div
-                          className="flex items-center justify-between px-3 py-2 rounded-lg border border-dashed"
-                          style={{
-                            borderColor: "var(--color-border-accent)",
-                            backgroundColor: "var(--color-accent-subtle)",
-                          }}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--color-accent-text)" }} />
-                            <span className="text-xs font-mono" style={{ color: "var(--color-accent-text)" }}>
-                              {item.start}–{item.end}
-                            </span>
-                            <span className="text-xs font-medium" style={{ color: "var(--color-accent-text)" }}>
-                              Lapang Free Gap · {item.durationMin}m
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setPullGapKey(pullGapKey === item.id ? null : item.id)}
-                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: "var(--color-bg-surface)",
-                              color: "var(--color-accent-text)",
-                            }}
-                          >
-                            + Pull
-                          </button>
-                        </div>
-
-                        {pullGapKey === item.id && (
-                          <div
-                            className="p-2.5 rounded-lg border space-y-1.5"
-                            style={{
-                              backgroundColor: "var(--color-bg-chrome)",
-                              borderColor: "var(--color-border-default)",
-                            }}
-                          >
-                            {candidates.length === 0 ? (
-                              <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                                No future sessions eligible to pull into this gap.
-                              </div>
-                            ) : (
-                              candidates.map((cand) => (
-                                <button
-                                  key={cand.sessionId}
-                                  type="button"
-                                  onClick={async () => {
-                                    const res = pullNextSessionIntoGap({
-                                      plans,
-                                      timetable,
-                                      gapDate: today,
-                                      gapStart: item.start,
-                                      gapEnd: item.end,
-                                      today,
-                                      now,
-                                      preferredSessionId: cand.sessionId,
-                                    });
-                                    if (res) {
-                                      await onApplyPlansSessions(res.updatedPlans);
-                                      setPullGapKey(null);
-                                      onToast(`Pulled "${res.pulledTitle}" into ${res.placedStart}–${res.placedEnd}`);
-                                    }
-                                  }}
-                                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md border text-left hover:brightness-110"
-                                  style={{
-                                    backgroundColor: "var(--color-bg-surface)",
-                                    borderColor: "var(--color-border-subtle)",
-                                  }}
-                                >
-                                  <span className="text-xs font-medium truncate" style={{ color: "var(--color-text-primary)" }}>
-                                    {cand.stepTitle}
-                                  </span>
-                                  <span className="text-[11px] font-mono shrink-0" style={{ color: "var(--color-accent-text)" }}>
-                                    {cand.fitMin}m ({cand.planLabel})
-                                  </span>
-                                </button>
-                              ))
-                            )}
-                          </div>
+                      <div key={hr} style={{ top: `${y}px` }} className="pointer-events-none absolute inset-x-0">
+                        {!hidesLabel && (
+                          <span className="absolute -top-2 left-2 font-mono text-[10px] font-medium text-ink-subtle">
+                            {String(hr).padStart(2, "0")}:00
+                          </span>
                         )}
+                        <div className="ml-[54px] h-px bg-muted" />
                       </div>
                     );
                   })}
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          /* Week 7D View */
-          <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
-            {weekDates.map((d) => {
-              const wd = getWeekdayIndex(d);
-              const holiday = timetable.skipMalaysianHolidays
-                ? getMalaysianHolidayName(d)
-                : null;
-              const dayClasses = timetable.classes.filter((c) => c.day === wd);
-              const dayStudy = allIndexed.filter((s) => s.date === d);
-              const isToday = d === today;
 
-              return (
-                <div
-                  key={d}
-                  className="p-3 rounded-xl border space-y-2.5 min-h-[220px]"
-                  style={{
-                    backgroundColor: "var(--color-bg-surface)",
-                    borderColor: isToday
-                      ? "var(--color-border-accent)"
-                      : "var(--color-border-subtle)",
-                  }}
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div
-                        className="text-xs font-semibold"
-                        style={{
-                          color: isToday
-                            ? "var(--color-accent-text)"
-                            : "var(--color-text-primary)",
-                        }}
-                      >
-                        {WEEKDAY_SHORT[wd]}
-                      </div>
-                      <div className="text-[11px] font-mono" style={{ color: "var(--color-text-muted)" }}>
-                        {d.slice(5)}
-                      </div>
-                    </div>
-                    {isToday && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
-                        style={{
-                          backgroundColor: "var(--color-accent-subtle)",
-                          color: "var(--color-accent-text)",
-                        }}
-                      >
-                        Today
-                      </span>
-                    )}
-                  </div>
+                  <div className="absolute inset-y-0 right-2 left-[62px]">
+                    {/* Fixed University Classes */}
+                    {todaysClasses.map((cls) => {
+                      const sMin = timeToMinutes(cls.start);
+                      const eMin = timeToMinutes(cls.end);
+                      const top = minToY(sMin) + 2;
+                      const height = Math.max(34, ((eMin - sMin) / 60) * PX_PER_HOUR_NOW - 4);
+                      const col = COURSE_COLORS[cls.color ?? pickCourseColor(cls.name)];
+                      const isDragging = nowDrag?.kind === "class" && nowDrag.id === cls.id && nowDrag.moved;
+                      const dragDyPx = isDragging ? (nowDrag.deltaMin / 60) * PX_PER_HOUR_NOW : 0;
+                      const liveStart = isDragging ? minutesToTime(sMin + nowDrag.deltaMin) : cls.start;
+                      const liveEnd = isDragging ? minutesToTime(eMin + nowDrag.deltaMin) : cls.end;
 
-                  {holiday && (
-                    <div
-                      className="px-2 py-1 rounded text-[11px] font-medium"
-                      style={{
-                        backgroundColor: "var(--accent-lemon-soft)",
-                        color: "var(--accent-lemon-ink)",
-                      }}
-                    >
-                      {holiday}
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    {dayClasses.map((c) => (
-                      <div
-                        key={c.id}
-                        className="px-2 py-1.5 rounded border text-[11px]"
-                        style={{
-                          backgroundColor: "var(--class-bg)",
-                          borderColor: "var(--class-border)",
-                          color: "var(--class-ink)",
-                        }}
-                      >
-                        <div className="font-mono text-[10px]">{c.start}–{c.end}</div>
-                        <div className="font-medium truncate">{c.name}</div>
-                      </div>
-                    ))}
-
-                    {dayStudy.map((s) => {
-                      const pal = COURSE_COLORS[s.plan.data.color ?? "teal"];
                       return (
                         <button
-                          key={s.sessionId}
+                          key={cls.id}
                           type="button"
-                          onClick={() =>
-                            launchFocusForStep(s.stepId, {
-                              id: s.sessionId,
-                              date: s.date,
-                              start: s.start,
-                              end: s.end,
-                              done: s.done,
+                          onPointerDown={(e) =>
+                            beginNowDrag(e, {
+                              kind: "class",
+                              id: cls.id,
+                              start: cls.start,
+                              end: cls.end,
+                              label: cls.name,
                             })
                           }
-                          className="w-full text-left px-2 py-1.5 rounded border text-[11px] transition-opacity hover:opacity-85"
+                          onPointerMove={updateNowDrag}
+                          onPointerUp={(e) => finishNowDrag(e, () => {})}
+                          onPointerCancel={() => setNowDrag(null)}
                           style={{
-                            backgroundColor: pal.bg,
-                            borderColor: pal.border,
-                            color: pal.ink,
-                            opacity: s.done ? 0.55 : 1,
+                            top: `${top}px`,
+                            height: `${height}px`,
+                            backgroundColor: col.bg,
+                            borderColor: isDragging ? "var(--color-accent-primary)" : isEditing ? col.dot : col.border,
+                            transform: isDragging ? `translateY(${dragDyPx}px) scale(1.015)` : undefined,
                           }}
+                          className={`absolute inset-x-0 flex items-start justify-between gap-2 overflow-hidden rounded-[10px] border px-3 py-2 text-left ${scheduleBlockStateClass(
+                            isEditing,
+                            isDragging
+                          )}`}
                         >
-                          <div className="font-mono text-[10px]">{s.start}–{s.end}</div>
-                          <div className="font-semibold truncate">{s.stepTitle}</div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: col.dot }} />
+                              <p className="truncate text-xs font-bold text-ink">{cls.name}</p>
+                            </div>
+                            {height >= 44 && (
+                              <p style={{ color: col.ink }} className="mt-0.5 truncate font-mono text-[10px] font-medium opacity-85">
+                                {liveStart} – {liveEnd}
+                                {cls.venue ? ` · ${cls.venue}` : ""}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            style={{ color: isDragging ? "var(--color-text-on-accent)" : col.ink }}
+                            className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                              isDragging ? "bg-teal" : "bg-surface/80"
+                            }`}
+                          >
+                            {isDragging ? liveStart : "CLASS"}
+                          </span>
                         </button>
                       );
                     })}
 
-                    {dayClasses.length === 0 && dayStudy.length === 0 && !holiday && (
-                      <div className="flex items-center gap-1 text-[11px] pt-2" style={{ color: "var(--color-text-muted)" }}>
-                        <Calendar className="w-3 h-3" />
-                        <span>Free</span>
+                    {/* Open Lapang Free Gaps */}
+                    {todaysFreeGaps.map((g, idx) => {
+                      const gapId = `gap_${idx}_${g.start}`;
+                      const top = minToY(g.startMin) + 2;
+                      const height = Math.max(38, ((g.endMin - g.startMin) / 60) * PX_PER_HOUR_NOW - 4);
+                      const candidates =
+                        pullGapKey === gapId
+                          ? listPullCandidatesForGap({
+                              plans,
+                              timetable,
+                              gapDate: today,
+                              gapStart: g.start,
+                              gapEnd: g.end,
+                              today,
+                              now,
+                            }).slice(0, 4)
+                          : [];
+
+                      return (
+                        <React.Fragment key={gapId}>
+                          <button
+                            type="button"
+                            onClick={() => setPullGapKey(pullGapKey === gapId ? null : gapId)}
+                            style={{ top: `${top}px`, height: `${height}px` }}
+                            className="pressable absolute inset-x-0 flex items-center justify-between gap-2 rounded-[10px] border border-dashed border-teal/60 bg-teal-soft/50 px-3 py-1.5 text-left hover:bg-teal-soft"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Sparkles className="h-3.5 w-3.5 shrink-0 text-teal-dark" />
+                              <span className="truncate font-mono text-[11px] font-bold text-teal-dark">
+                                {g.start}–{g.end} · {formatDurationLabel(g.start, g.end)} lapang
+                              </span>
+                            </div>
+                            <span className="shrink-0 rounded-md bg-surface px-2 py-0.5 font-mono text-[10px] font-bold text-teal-dark">
+                              + Pull
+                            </span>
+                          </button>
+
+                          {pullGapKey === gapId && (
+                            <div
+                              style={{ top: `${top + height + 4}px` }}
+                              className="absolute inset-x-0 z-30 rounded-xl border border-line-strong bg-surface p-2.5 space-y-1.5 shadow-modal"
+                            >
+                              <div className="flex items-center justify-between px-1">
+                                <span className="font-mono text-[10px] font-bold uppercase text-teal-dark">
+                                  Pull work into {g.start}–{g.end}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setPullGapKey(null)}
+                                  className="text-ink-subtle hover:text-ink"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              {candidates.length === 0 ? (
+                                <p className="px-1 py-1 text-xs text-ink-subtle">
+                                  No future sessions eligible to pull into this gap.
+                                </p>
+                              ) : (
+                                candidates.map((cand) => (
+                                  <button
+                                    key={cand.sessionId}
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = pullNextSessionIntoGap({
+                                        plans,
+                                        timetable,
+                                        gapDate: today,
+                                        gapStart: g.start,
+                                        gapEnd: g.end,
+                                        today,
+                                        now,
+                                        preferredSessionId: cand.sessionId,
+                                      });
+                                      if (res) {
+                                        await onApplyPlansSessions(res.updatedPlans);
+                                        setPullGapKey(null);
+                                        onToast(`Pulled "${res.pulledTitle}" into ${res.placedStart}–${res.placedEnd}`);
+                                      }
+                                    }}
+                                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-line bg-muted text-left hover:border-teal"
+                                  >
+                                    <span className="text-xs font-semibold text-ink truncate">{cand.stepTitle}</span>
+                                    <span className="font-mono text-[11px] font-bold text-teal-dark shrink-0 ml-2">
+                                      {cand.fitMin}m · {cand.planLabel}
+                                    </span>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+
+                    {/* Slotted Study Sessions */}
+                    {todaysSessions.map((item) => {
+                      const sMin = timeToMinutes(item.session.start);
+                      const eMin = timeToMinutes(item.session.end);
+                      const top = minToY(sMin) + 2;
+                      const height = Math.max(38, ((eMin - sMin) / 60) * PX_PER_HOUR_NOW - 4);
+                      const isDragging =
+                        nowDrag?.kind === "session" && nowDrag.id === item.session.id && nowDrag.moved;
+                      const dragDyPx = isDragging ? (nowDrag.deltaMin / 60) * PX_PER_HOUR_NOW : 0;
+                      const liveStart = isDragging
+                        ? minutesToTime(sMin + nowDrag.deltaMin)
+                        : item.session.start;
+
+                      return (
+                        <button
+                          key={item.session.id}
+                          type="button"
+                          onClick={() => {
+                            if (!isEditing) launchFocusForStep(item.stepId, item.session);
+                          }}
+                          onPointerDown={(e) =>
+                            beginNowDrag(e, {
+                              kind: "session",
+                              id: item.session.id,
+                              start: item.session.start,
+                              end: item.session.end,
+                              label: item.stepTitle,
+                            })
+                          }
+                          onPointerMove={updateNowDrag}
+                          onPointerUp={(e) =>
+                            finishNowDrag(e, () => launchFocusForStep(item.stepId, item.session))
+                          }
+                          onPointerCancel={() => setNowDrag(null)}
+                          style={{
+                            top: `${top}px`,
+                            height: `${height}px`,
+                            backgroundColor: item.color.bg,
+                            borderColor: isDragging
+                              ? "var(--color-accent-primary)"
+                              : isEditing
+                              ? item.color.dot
+                              : item.color.border,
+                            opacity: item.session.done ? 0.6 : 1,
+                            transform: isDragging ? `translateY(${dragDyPx}px) scale(1.015)` : undefined,
+                          }}
+                          className={`absolute inset-x-0 flex items-center justify-between gap-2 overflow-hidden rounded-[10px] border px-3 py-1.5 text-left ${scheduleBlockStateClass(
+                            isEditing,
+                            isDragging
+                          )}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              role="checkbox"
+                              aria-checked={item.session.done}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onUpdateSessionStatus(
+                                  item.session.id,
+                                  item.session.done ? "planned" : "done"
+                                );
+                              }}
+                              className="shrink-0 cursor-pointer"
+                            >
+                              <CheckCircle2
+                                className="h-4 w-4"
+                                style={{ color: item.session.done ? item.color.dot : "var(--color-text-muted)" }}
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <p
+                                style={{ color: item.color.ink }}
+                                className={`truncate text-xs font-extrabold ${item.session.done ? "line-through" : ""}`}
+                              >
+                                {item.stepTitle}
+                              </p>
+                              <p style={{ color: item.color.ink }} className="truncate font-mono text-[10px] opacity-80">
+                                {isDragging ? liveStart : item.session.start}–{item.session.end} · {item.shortLabel}
+                              </p>
+                            </div>
+                          </div>
+
+                          {!item.session.done && !isEditing && (
+                            <span className="shrink-0 rounded-md bg-teal px-2 py-0.5 font-mono text-[10px] font-bold text-on-brand">
+                              Focus
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {/* Live Current-Time Line */}
+                    {showNowLine && (
+                      <div
+                        aria-hidden
+                        style={{ top: `${nowY}px` }}
+                        className="pointer-events-none absolute -left-2 right-0 z-20 flex items-center"
+                      >
+                        <span className="h-2.5 w-2.5 rounded-full bg-teal" />
+                        <span className="h-[2px] flex-1 bg-teal" />
+                        <span className="rounded bg-teal px-1.5 py-0.5 font-mono text-[9px] font-bold text-on-brand">
+                          now
+                        </span>
                       </div>
                     )}
                   </div>
                 </div>
-              );
-            })}
+              </div>
+            ) : (
+              /* Compact List Mode */
+              <div className="space-y-2">
+                {listEntries.map((entry) => {
+                  if (entry.kind === "class") {
+                    return (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-line bg-muted"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-mono text-xs text-ink-secondary">{entry.start}–{entry.end}</span>
+                          <span className="text-xs font-bold text-ink truncate">{entry.title}</span>
+                        </div>
+                        {entry.venue && <span className="font-mono text-[11px] text-ink-subtle">{entry.venue}</span>}
+                      </div>
+                    );
+                  }
+                  if (entry.kind === "session") {
+                    const { item } = entry;
+                    return (
+                      <div
+                        key={entry.id}
+                        style={{ backgroundColor: item.color.bg, borderColor: item.color.border }}
+                        className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSessionStatus(item.session.id, item.session.done ? "planned" : "done")
+                            }
+                          >
+                            <CheckCircle2
+                              className="w-4 h-4"
+                              style={{ color: item.session.done ? item.color.dot : "var(--color-text-muted)" }}
+                            />
+                          </button>
+                          <span style={{ color: item.color.ink }} className="font-mono text-xs">
+                            {entry.start}–{entry.end}
+                          </span>
+                          <span style={{ color: item.color.ink }} className="text-xs font-bold truncate">
+                            {item.stepTitle}
+                          </span>
+                        </div>
+                        {!item.session.done && (
+                          <button
+                            type="button"
+                            onClick={() => launchFocusForStep(item.stepId, item.session)}
+                            className="px-2.5 py-1 rounded-lg bg-teal text-on-brand text-[11px] font-bold"
+                          >
+                            Focus
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between px-3.5 py-2 rounded-xl border border-dashed border-teal/60 bg-teal-soft/50"
+                    >
+                      <span className="font-mono text-xs font-bold text-teal-dark">
+                        {entry.start}–{entry.end} · {formatDurationLabel(entry.start, entry.end)} lapang
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Lapang Week (3D / 7D) Proportional Timegrid */
+          <div className="space-y-3">
+            {/* Week Nav + Edit + 3D/7D Switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 rounded-xl border border-line bg-surface p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setAnchorDate((d) => addDays(d, -7))}
+                    className="p-1.5 rounded-lg text-ink-secondary hover:bg-muted"
+                    aria-label="Previous week"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="px-2 font-mono text-xs font-bold text-ink">
+                    {formatWeekRange(weekDates[0], weekDates[6])}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAnchorDate((d) => addDays(d, 7))}
+                    className="p-1.5 rounded-lg text-ink-secondary hover:bg-muted"
+                    aria-label="Next week"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+                <span className="font-mono text-[11px] font-medium text-ink-subtle">
+                  {weekStats.slottedHrs}h slotted · {weekStats.lapangHrs}h lapang
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <EditScheduleButton size="sm" isEditing={isEditing} onToggle={toggleEditing} />
+                <SlidingSegmented
+                  size="sm"
+                  value={spanMode}
+                  onChange={setSpanMode}
+                  options={[
+                    { value: "3d", label: "3D" },
+                    { value: "7d", label: "7D" },
+                  ]}
+                />
+              </div>
+            </div>
+
+            {isEditing && (
+              <EditModeBanner message="Drag blocks across days or times. Moving a class changes it for every week." />
+            )}
+
+            {/* 7-Day Selector Strip */}
+            <div className="grid grid-cols-7 gap-1.5">
+              {weekDates.map((d, idx) => {
+                const isSelected = d === anchorDate;
+                const isToday = d === today;
+                const hasDue = dueDateSet.has(d);
+                const dayNum = Number(d.split("-")[2]);
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setAnchorDate(d)}
+                    className={`pressable flex cursor-pointer flex-col items-center rounded-[10px] border py-1.5 ${
+                      isSelected
+                        ? "border-teal bg-teal text-on-brand"
+                        : isToday
+                        ? "border-teal bg-teal-soft text-teal-dark"
+                        : "border-line bg-surface text-ink"
+                    }`}
+                  >
+                    <span className={`font-mono text-[10px] font-semibold ${isSelected ? "text-on-brand/80" : "text-ink-subtle"}`}>
+                      {SHORT_WD[idx]}
+                    </span>
+                    <span className="font-mono text-[13px] font-bold">{dayNum}</span>
+                    <span
+                      className={`mt-0.5 h-1 w-1 rounded-full ${
+                        hasDue ? (isSelected ? "bg-surface" : "bg-urgent") : "bg-transparent"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Proportional 3D/7D Timegrid */}
+            <section className="overflow-hidden rounded-[14px] border border-line bg-surface">
+              <div
+                style={{ gridTemplateColumns: `46px repeat(${visibleDates.length}, minmax(0, 1fr))` }}
+                className="grid border-b border-line bg-canvas"
+              >
+                <div className="py-2" />
+                {visibleDates.map((d) => {
+                  const holiday = timetable.skipMalaysianHolidays ? getMalaysianHolidayName(d) : null;
+                  return (
+                    <div
+                      key={d}
+                      className={`border-l border-line px-2 py-2 font-mono text-[10px] font-bold uppercase ${
+                        d === today ? "text-teal-dark" : "text-ink-subtle"
+                      }`}
+                    >
+                      <div>
+                        {spanMode === "7d" ? formatDisplayDate(d).split(" ").slice(0, 2).join(" ") : formatDisplayDate(d)}
+                      </div>
+                      {holiday && (
+                        <div className="mt-0.5 truncate text-[9px] text-lemon-ink bg-lemon-soft rounded px-1">
+                          {holiday}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                ref={weekGridRef}
+                style={{
+                  height: `${14 * PX_PER_HOUR_WEEK}px`,
+                  gridTemplateColumns: `46px repeat(${visibleDates.length}, minmax(0, 1fr))`,
+                }}
+                className="relative grid"
+              >
+                <div className="relative bg-canvas/40">
+                  {GRID_HOURS.slice(0, -1).map((hr) => (
+                    <span
+                      key={hr}
+                      style={{ top: `${(hr - 8) * PX_PER_HOUR_WEEK + 2}px` }}
+                      className="absolute left-1.5 font-mono text-[9px] font-medium text-ink-subtle"
+                    >
+                      {String(hr).padStart(2, "0")}:00
+                    </span>
+                  ))}
+                </div>
+
+                {visibleDates.map((colDate, colIdx) => {
+                  const wd = getWeekdayIndex(colDate);
+                  const dayClasses = timetable.classes.filter((c) => c.day === wd);
+                  const daySessions = allFlattenedSessions.filter((s) => s.session.date === colDate);
+                  const dayGaps =
+                    spanMode === "3d" && colDate >= today
+                      ? computeDayFreeBlocks({
+                          date: colDate,
+                          timetable,
+                          today,
+                          now,
+                          reserved: reservedSlots,
+                          minBlockMinutes: 60,
+                        })
+                      : [];
+                  const weekNowTopPx = ((nowMin - 8 * 60) / 60) * PX_PER_HOUR_WEEK;
+
+                  return (
+                    <div key={colDate} className="relative border-l border-muted">
+                      {GRID_HOURS.slice(0, -1).map((hr) => (
+                        <div
+                          key={hr}
+                          style={{ top: `${(hr - 8) * PX_PER_HOUR_WEEK}px` }}
+                          className="pointer-events-none absolute inset-x-0 border-t border-muted"
+                        />
+                      ))}
+
+                      {/* Fixed Classes */}
+                      {dayClasses.map((cls) => {
+                        const sHr = Math.max(8, timeToMinutes(cls.start) / 60);
+                        const eHr = Math.min(22, timeToMinutes(cls.end) / 60);
+                        if (eHr <= sHr) return null;
+                        const top = (sHr - 8) * PX_PER_HOUR_WEEK + 1;
+                        const height = Math.max(24, (eHr - sHr) * PX_PER_HOUR_WEEK - 2);
+                        const col = COURSE_COLORS[cls.color ?? pickCourseColor(cls.name)];
+                        const isDragging =
+                          weekDrag?.kind === "class" &&
+                          weekDrag.id === cls.id &&
+                          weekDrag.origColIdx === colIdx &&
+                          weekDrag.moved;
+                        const dxPx = isDragging ? weekDrag.deltaCols * weekDrag.colWidth : 0;
+                        const dyPx = isDragging ? (weekDrag.deltaMin / 60) * PX_PER_HOUR_WEEK : 0;
+                        const liveStart = isDragging
+                          ? minutesToTime(weekDrag.origStartMin + weekDrag.deltaMin)
+                          : cls.start;
+
+                        return (
+                          <button
+                            key={cls.id}
+                            type="button"
+                            onPointerDown={(e) =>
+                              beginWeekDrag(e, {
+                                kind: "class",
+                                id: cls.id,
+                                colIdx,
+                                date: colDate,
+                                day: wd,
+                                start: cls.start,
+                                end: cls.end,
+                                label: cls.name,
+                              })
+                            }
+                            onPointerMove={updateWeekDrag}
+                            onPointerUp={(e) => finishWeekDrag(e, () => {})}
+                            onPointerCancel={() => setWeekDrag(null)}
+                            style={{
+                              top: `${top}px`,
+                              height: `${height}px`,
+                              backgroundColor: col.bg,
+                              borderColor: isDragging
+                                ? "var(--color-accent-primary)"
+                                : isEditing
+                                ? col.dot
+                                : col.border,
+                              transform: isDragging ? `translate(${dxPx}px, ${dyPx}px) scale(1.03)` : undefined,
+                            }}
+                            className={`absolute inset-x-1 overflow-hidden rounded-lg border px-1.5 py-1 text-left ${scheduleBlockStateClass(
+                              isEditing,
+                              isDragging
+                            )}`}
+                          >
+                            <div className="flex items-center gap-1">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: col.dot }} />
+                              <p style={{ color: col.ink }} className="truncate text-[10px] font-bold">
+                                {isDragging ? liveStart : cls.name}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                      {/* Dashed Lapang Gaps in 3D mode */}
+                      {dayGaps.map((g, gi) => {
+                        const sHr = Math.max(8, g.startMin / 60);
+                        const eHr = Math.min(22, g.endMin / 60);
+                        if (eHr <= sHr) return null;
+                        const top = (sHr - 8) * PX_PER_HOUR_WEEK + 1;
+                        const height = Math.max(22, (eHr - sHr) * PX_PER_HOUR_WEEK - 2);
+                        return (
+                          <div
+                            key={`wg_${gi}`}
+                            style={{ top: `${top}px`, height: `${height}px` }}
+                            className="pointer-events-none absolute inset-x-1 flex items-center justify-center rounded-lg border border-dashed border-teal/50 bg-teal-soft/40 font-mono text-[9px] font-bold text-teal-dark"
+                          >
+                            {formatDurationLabel(g.start, g.end)}
+                          </div>
+                        );
+                      })}
+
+                      {/* Study Sessions */}
+                      {daySessions.map((item) => {
+                        const sHr = Math.max(8, timeToMinutes(item.session.start) / 60);
+                        const eHr = Math.min(22, timeToMinutes(item.session.end) / 60);
+                        if (eHr <= sHr) return null;
+                        const top = (sHr - 8) * PX_PER_HOUR_WEEK + 1;
+                        const height = Math.max(24, (eHr - sHr) * PX_PER_HOUR_WEEK - 2);
+                        const isDragging =
+                          weekDrag?.kind === "session" &&
+                          weekDrag.id === item.session.id &&
+                          weekDrag.origColIdx === colIdx &&
+                          weekDrag.moved;
+                        const dxPx = isDragging ? weekDrag.deltaCols * weekDrag.colWidth : 0;
+                        const dyPx = isDragging ? (weekDrag.deltaMin / 60) * PX_PER_HOUR_WEEK : 0;
+
+                        return (
+                          <button
+                            key={item.session.id}
+                            type="button"
+                            onClick={() => {
+                              if (!isEditing) launchFocusForStep(item.stepId, item.session);
+                            }}
+                            onPointerDown={(e) =>
+                              beginWeekDrag(e, {
+                                kind: "session",
+                                id: item.session.id,
+                                colIdx,
+                                date: colDate,
+                                day: wd,
+                                start: item.session.start,
+                                end: item.session.end,
+                                label: item.stepTitle,
+                              })
+                            }
+                            onPointerMove={updateWeekDrag}
+                            onPointerUp={(e) =>
+                              finishWeekDrag(e, () => launchFocusForStep(item.stepId, item.session))
+                            }
+                            onPointerCancel={() => setWeekDrag(null)}
+                            style={{
+                              top: `${top}px`,
+                              height: `${height}px`,
+                              backgroundColor: item.color.bg,
+                              borderColor: isDragging
+                                ? "var(--color-accent-primary)"
+                                : isEditing
+                                ? item.color.dot
+                                : item.color.border,
+                              opacity: item.session.done ? 0.55 : 1,
+                              transform: isDragging ? `translate(${dxPx}px, ${dyPx}px) scale(1.03)` : undefined,
+                            }}
+                            className={`absolute inset-x-1 overflow-hidden rounded-lg border px-1.5 py-1 text-left ${scheduleBlockStateClass(
+                              isEditing,
+                              isDragging
+                            )}`}
+                          >
+                            <p style={{ color: item.color.ink }} className="truncate text-[10px] font-extrabold">
+                              {item.stepTitle}
+                            </p>
+                          </button>
+                        );
+                      })}
+
+                      {/* Live Current-Time Line on Today */}
+                      {colDate === today && nowMin >= 8 * 60 && nowMin <= 22 * 60 && (
+                        <div
+                          aria-hidden
+                          style={{ top: `${weekNowTopPx}px` }}
+                          className="pointer-events-none absolute inset-x-0 z-20 flex items-center"
+                        >
+                          <span className="-ml-1 h-2 w-2 rounded-full bg-teal" />
+                          <span className="h-[2px] flex-1 bg-teal" />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           </div>
         )}
       </div>
+
+      {/* Lemon "I have time" Quick-Pick Modal */}
+      {quickPickOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "var(--scrim, rgba(5,7,10,0.55))" }}
+          onClick={() => setQuickPickOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-lemon-soft px-2.5 py-1 text-xs font-bold text-lemon-ink">
+                  <Zap className="h-3.5 w-3.5" />
+                  I have time
+                </span>
+                <span className="text-xs text-ink-secondary">Pick your window</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickPickOpen(false)}
+                className="p-1 rounded text-ink-subtle hover:text-ink"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_PICK_MINUTES.map((m) => {
+                const active = quickMin === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setQuickMin(m)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-mono font-bold transition-colors ${
+                      active
+                        ? "border-lemon bg-lemon text-[#1f1900]"
+                        : "border-line bg-muted text-ink-secondary"
+                    }`}
+                  >
+                    {m}m
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {quickPicks.map((qp) => (
+                <div
+                  key={qp.sessionId}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-line bg-muted"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-ink truncate">{qp.stepTitle}</div>
+                    <div className="font-mono text-[11px] text-ink-subtle">
+                      {qp.planLabel} · {qp.durMin}m
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickPickOpen(false);
+                      launchFocusForStep(qp.stepId, {
+                        id: qp.sessionId,
+                        date: qp.date,
+                        start: qp.start,
+                        end: qp.end,
+                        done: qp.done,
+                      });
+                    }}
+                    className="pressable shrink-0 px-3 py-1.5 rounded-lg bg-teal text-on-brand text-xs font-bold"
+                  >
+                    Start
+                  </button>
+                </div>
+              ))}
+
+              {quickPicks.length === 0 &&
+                headStarts.map((hs) => (
+                  <div
+                    key={hs.sessionId}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-line bg-muted"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-ink truncate">Head start: {hs.stepTitle}</div>
+                      <div className="font-mono text-[11px] text-ink-subtle">
+                        {hs.planLabel} · {quickMin}m slice
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickPickOpen(false);
+                        launchFocusForStep(hs.stepId);
+                      }}
+                      className="pressable shrink-0 px-3 py-1.5 rounded-lg bg-lemon text-[#1f1900] text-xs font-bold"
+                    >
+                      Start
+                    </button>
+                  </div>
+                ))}
+
+              {quickPicks.length === 0 && headStarts.length === 0 && (
+                <div className="py-4 text-center text-xs text-ink-subtle">
+                  No upcoming study blocks match right now.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

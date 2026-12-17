@@ -13,6 +13,7 @@
   --color-accent-subtle: #14302a;
   --color-accent-text: #6ee7b7;
   --color-text-on-accent: #03251a;
+  --brand-teal-tint: #1f5243;
   --accent-lemon: #ffd43b;
   --accent-lemon-soft: #3a3110;
   --accent-lemon-ink: #ffe27a;
@@ -69,6 +70,7 @@
   --color-accent-subtle: #e3f8ee;
   --color-accent-text: #087a55;
   --color-text-on-accent: #06281c;
+  --brand-teal-tint: #9be3c6;
   --accent-lemon: #ffd43b;
   --accent-lemon-soft: #fff6cc;
   --accent-lemon-ink: #7a5a00;
@@ -170,4 +172,16 @@ select {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.pressable {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+}
+
+.pressable:active {
+  transform: scale(0.97);
+}
+
+.transition-spring {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }

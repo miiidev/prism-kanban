@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Sun,
 } from "lucide-react";
+import type { WeekdayIndex } from "../lib/lapang/dates";
 import type { PlanRecord, TimetableData } from "../lib/lapang/schedule/types";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
 import type {
@@ -47,6 +48,8 @@ interface MobileShellProps {
   onReshuffle: () => Promise<void>;
   onUpdateSessionStatus: (sessionId: string, status: "done" | "planned" | "missed") => Promise<void>;
   onApplyPlansSessions: (updatedPlans: PlanRecord[]) => Promise<void>;
+  onMoveSession: (sessionId: string, next: { date: string; start: string; end: string }) => Promise<void>;
+  onMoveClass: (classId: string, next: { day: WeekdayIndex; start: string; end: string }) => Promise<void>;
   onSaveTimetable: (next: TimetableData) => Promise<void>;
   onStartFocus: (task: Task, session?: ScheduledSession) => void;
   onOpenImport: () => void;
@@ -86,6 +89,8 @@ export function MobileShell({
   onReshuffle,
   onUpdateSessionStatus,
   onApplyPlansSessions,
+  onMoveSession,
+  onMoveClass,
   onSaveTimetable,
   onStartFocus,
   onOpenImport,
@@ -192,6 +197,8 @@ export function MobileShell({
             onReshuffle={onReshuffle}
             onUpdateSessionStatus={onUpdateSessionStatus}
             onApplyPlansSessions={onApplyPlansSessions}
+            onMoveSession={onMoveSession}
+            onMoveClass={onMoveClass}
             onStartFocus={onStartFocus}
             onToast={onToast}
           />

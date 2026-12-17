@@ -32,7 +32,7 @@ export const PrefsSchema = z.object({
 export type Prefs = z.infer<typeof PrefsSchema>;
 
 export const DEFAULT_PREFS: Prefs = {
-  theme: "system",
+  theme: "light",
   reminders: {
     enabled: false,
     leadMinutes: 10,
@@ -133,12 +133,12 @@ export function updatePrefs(patch: PrefsPatch): Prefs {
 }
 
 /** Resolves "light" | "dark" | "system" into an active ThemeMode. */
-export function resolveTheme(pref: ThemePref, isMobile: boolean): ThemeMode {
+export function resolveTheme(pref: ThemePref, _isMobile: boolean): ThemeMode {
   if (pref === "light" || pref === "dark") return pref;
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
-  return isMobile ? "light" : "dark";
+  return "light";
 }
 
 function subscribePrefs(onStoreChange: () => void): () => void {

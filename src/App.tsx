@@ -93,7 +93,7 @@ export function App() {
   } | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"ai" | "sync">("ai");
+  const [settingsTab, setSettingsTab] = useState<"ai" | "sync" | "prefs">("ai");
   const [activeFocus, setActiveFocus] = useState<{
     task: Task;
     session?: ScheduledSession;
@@ -197,9 +197,7 @@ export function App() {
         setQueuedBriefs(queue);
 
         if (window.localStorage.getItem(PREFS_STORAGE_KEY) === null) {
-          const initialTheme: ThemeMode =
-            savedTheme ??
-            (window.matchMedia("(max-width: 767px)").matches ? "light" : "dark");
+          const initialTheme: ThemeMode = savedTheme ?? "light";
           updatePrefs({ theme: initialTheme });
         }
 
@@ -577,8 +575,9 @@ export function App() {
         <div className="w-10 h-10 rounded-xl bg-teal text-on-brand flex items-center justify-center animate-pulse">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <rect x="4" y="4" width="4.5" height="16" rx="1.5" fill="currentColor" />
-            <rect x="10" y="4" width="4.5" height="11" rx="1.5" fill="currentColor" />
+            <rect x="10" y="4" width="4.5" height="10.5" rx="1.5" fill="currentColor" />
             <rect x="16" y="4" width="4.5" height="13.5" rx="1.5" fill="currentColor" />
+            <circle cx="12.25" cy="18" r="1.75" fill="#FFD43B" />
           </svg>
         </div>
         <span className="text-xs font-medium text-ink-secondary">Loading Prism Kanban...</span>
@@ -842,6 +841,8 @@ export function App() {
         open={settingsOpen}
         initialTab={settingsTab}
         initialSettings={aiSettings}
+        themePref={prefs.theme}
+        onChangeThemePref={handleChangeThemePref}
         sync={sync}
         onWorkspaceImported={reloadWorkspace}
         onToast={showToast}

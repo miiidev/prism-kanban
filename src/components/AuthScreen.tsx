@@ -21,8 +21,9 @@ function PrismMark() {
     >
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
         <rect x="4" y="4" width="4.5" height="16" rx="1.5" fill="currentColor" />
-        <rect x="10" y="4" width="4.5" height="11" rx="1.5" fill="currentColor" />
+        <rect x="10" y="4" width="4.5" height="10.5" rx="1.5" fill="currentColor" />
         <rect x="16" y="4" width="4.5" height="13.5" rx="1.5" fill="currentColor" />
+        <circle cx="12.25" cy="18" r="1.75" fill="#FFD43B" />
       </svg>
     </div>
   );

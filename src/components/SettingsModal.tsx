@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
-import { Cloud, Eye, EyeOff, Key, ShieldCheck, X } from "lucide-react";
+import { Cloud, Eye, EyeOff, Key, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { api } from "../api/tauri";
+import { LEAD_MINUTE_OPTIONS, type ThemePref, updatePrefs, usePrefs } from "../lib/prefs";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
 import type { AiProvider, AiSettingsView, ConnectionTestResult } from "../types";
 import { CloudSyncPanel } from "./CloudSyncPanel";
+import { FocusToggles } from "./lapang/FocusToggles";
+import { SlidingSegmented } from "./lapang/SlidingSegmented";
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab?: "ai" | "sync";
+  initialTab?: "ai" | "sync" | "prefs";
   initialSettings: AiSettingsView | null;
+  themePref: ThemePref;
+  onChangeThemePref: (next: ThemePref) => void;
   sync: CloudSyncState;
   onWorkspaceImported: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -67,13 +72,17 @@ export function SettingsModal({
   open,
   initialTab = "ai",
   initialSettings,
+  themePref,
+  onChangeThemePref,
   sync,
   onWorkspaceImported,
   onToast,
   onClose,
   onSaved,
 }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<"ai" | "sync">(initialTab);
+  const [activeTab, setActiveTab] = useState<"ai" | "sync" | "prefs">(initialTab);
+  const [reminderHint, setReminderHint] = useState<string | null>(null);
+  const prefs = usePrefs();
   const [provider, setProvider] = useState<AiProvider>("gemini");
   const [modelId, setModelId] = useState("gemini-2.5-flash");
   const [baseUrl, setBaseUrl] = useState("");
@@ -167,10 +176,35 @@ export function SettingsModal({
     }
   };
 
+  const handleToggleReminders = async () => {
+    setReminderHint(null);
+    const nextEnabled = !prefs.reminders.enabled;
+    if (!nextEnabled) {
+      updatePrefs({ reminders: { enabled: false } });
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setReminderHint("Notifications are not supported in this environment.");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setReminderHint("Notifications are blocked in site/app permissions.");
+      return;
+    }
+    if (Notification.permission === "default") {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setReminderHint("Permission not granted. Enable notifications to receive alerts.");
+        return;
+      }
+    }
+    updatePrefs({ reminders: { enabled: true } });
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(5, 7, 10, 0.65)" }}>
       <div
-        className="w-full max-w-[680px] rounded-xl border shadow-modal p-6 space-y-4"
+        className="w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-xl border shadow-modal p-6 space-y-4"
         style={{
           backgroundColor: "var(--color-bg-surface)",
           borderColor: "var(--color-border-default)",
@@ -180,12 +214,18 @@ export function SettingsModal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold" style={{ color: "var(--color-text-primary)" }}>
-              {activeTab === "ai" ? "AI Model & API Settings" : "Cloud Sync & Backup"}
+              {activeTab === "ai"
+                ? "AI Model & API Settings"
+                : activeTab === "sync"
+                  ? "Cloud Sync & Backup"
+                  : "Preferences & Reminders"}
             </h2>
             <p className="text-xs mt-1" style={{ color: "var(--color-text-secondary)" }}>
               {activeTab === "ai"
                 ? "Bring your own API key and model. Keys stay strictly on this device."
-                : "Sync boards, timetable, and sessions across PC and phone via Firebase."}
+                : activeTab === "sync"
+                  ? "Sync boards, timetable, and sessions across PC and phone via Firebase."
+                  : "Customize appearance, local study alerts, and focus defaults on this PC."}
             </p>
           </div>
           <button
@@ -210,6 +250,7 @@ export function SettingsModal({
             [
               { id: "ai", label: "AI Model (BYOK)", Icon: Key },
               { id: "sync", label: "Cloud Sync & Backup", Icon: Cloud },
+              { id: "prefs", label: "Preferences", Icon: SlidersHorizontal },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = activeTab === id;
@@ -237,6 +278,194 @@ export function SettingsModal({
             onWorkspaceImported={onWorkspaceImported}
             onToast={onToast}
           />
+        ) : activeTab === "prefs" ? (
+          <div className="space-y-3.5">
+            {/* Appearance */}
+            <div
+              className="p-3.5 rounded-xl border space-y-2.5"
+              style={{
+                backgroundColor: "var(--color-bg-chrome)",
+                borderColor: "var(--color-border-subtle)",
+              }}
+            >
+              <div className="text-[13px] font-semibold text-ink">Appearance</div>
+              <SlidingSegmented
+                value={themePref}
+                onChange={onChangeThemePref}
+                options={[
+                  { value: "light", label: "Light" },
+                  { value: "dark", label: "Dark" },
+                  { value: "system", label: "System" },
+                ]}
+              />
+            </div>
+
+            {/* Study & Gap Reminders */}
+            <div
+              className="p-3.5 rounded-xl border space-y-3"
+              style={{
+                backgroundColor: "var(--color-bg-chrome)",
+                borderColor: "var(--color-border-subtle)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold text-ink">Study reminders</div>
+                  <div className="text-[11px] text-ink-subtle">
+                    Alert before sessions while Prism Kanban is open
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.reminders.enabled}
+                  aria-label="Study reminders"
+                  onClick={() => void handleToggleReminders()}
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    prefs.reminders.enabled ? "bg-teal" : "bg-line-strong"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-surface transition-transform ${
+                      prefs.reminders.enabled ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {reminderHint && (
+                <p className="text-[11px] font-medium text-danger-ink">{reminderHint}</p>
+              )}
+
+              <div className="border-t border-line pt-2.5 flex items-center justify-between gap-3">
+                <span className="text-[12px] font-semibold text-ink">Lead time</span>
+                <div className="flex items-center gap-1.5">
+                  {LEAD_MINUTE_OPTIONS.map((m) => {
+                    const active = prefs.reminders.leadMinutes === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => updatePrefs({ reminders: { leadMinutes: m } })}
+                        className={`pressable min-h-[28px] px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
+                          active
+                            ? "bg-teal text-on-brand"
+                            : "bg-surface border border-line text-ink-secondary hover:text-ink"
+                        }`}
+                      >
+                        {m}m
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border-t border-line pt-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold text-ink">Free-gap nudges</div>
+                  <div className="text-[11px] text-ink-subtle">
+                    Alert when a 30m+ gap opens in your schedule
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.reminders.gapAlerts}
+                  aria-label="Free-gap nudges"
+                  onClick={() =>
+                    updatePrefs({ reminders: { gapAlerts: !prefs.reminders.gapAlerts } })
+                  }
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    prefs.reminders.gapAlerts ? "bg-teal" : "bg-line-strong"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-surface transition-transform ${
+                      prefs.reminders.gapAlerts ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="border-t border-line pt-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold text-ink">Morning summary</div>
+                  <div className="text-[11px] text-ink-subtle">Daily 8:00 AM study block count</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.reminders.morningPlan}
+                  aria-label="Morning summary"
+                  onClick={() =>
+                    updatePrefs({ reminders: { morningPlan: !prefs.reminders.morningPlan } })
+                  }
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    prefs.reminders.morningPlan ? "bg-teal" : "bg-line-strong"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-surface transition-transform ${
+                      prefs.reminders.morningPlan ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="border-t border-line pt-2.5 flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-ink">Quiet hours</span>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-ink-secondary">
+                  <input
+                    type="time"
+                    aria-label="Quiet hours start"
+                    value={prefs.reminders.quietStart}
+                    onChange={(e) =>
+                      e.target.value &&
+                      updatePrefs({ reminders: { quietStart: e.target.value } })
+                    }
+                    className="px-2 py-1 rounded-lg border border-line bg-surface text-ink outline-none"
+                  />
+                  <span>-</span>
+                  <input
+                    type="time"
+                    aria-label="Quiet hours end"
+                    value={prefs.reminders.quietEnd}
+                    onChange={(e) =>
+                      e.target.value &&
+                      updatePrefs({ reminders: { quietEnd: e.target.value } })
+                    }
+                    className="px-2 py-1 rounded-lg border border-line bg-surface text-ink outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Focus Timer Defaults */}
+            <div
+              className="p-3.5 rounded-xl border space-y-2.5"
+              style={{
+                backgroundColor: "var(--color-bg-chrome)",
+                borderColor: "var(--color-border-subtle)",
+              }}
+            >
+              <div className="text-[13px] font-semibold text-ink">Focus timer defaults</div>
+              <FocusToggles />
+            </div>
+
+            {/* Footer */}
+            <div className="pt-1 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-ink-subtle">
+                Preferences are stored locally on this PC.
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="pressable px-4 py-2 rounded-lg bg-teal text-on-brand text-xs font-bold hover:bg-teal-hover"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         ) : (
           <>
 

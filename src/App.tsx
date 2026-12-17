@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, offlineBriefQueue, toggleWindowFullscreen } from "./api/client";
+import { AuthScreen } from "./components/AuthScreen";
 import { BreadcrumbBar } from "./components/BreadcrumbBar";
 import { FocusView } from "./components/FocusView";
 import { FolderDrawer } from "./components/FolderDrawer";
@@ -91,6 +92,13 @@ export function App() {
       : "dark"
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [guestMode, setGuestMode] = useState<boolean>(() => {
+    try {
+      return typeof window !== "undefined" && window.localStorage.getItem("prism.auth.guest") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -466,6 +474,48 @@ export function App() {
     return allTasks.find((t) => t.id === nextSess.task_id)?.title ?? null;
   }, [allTasks, sessions]);
 
+  if (sync.authLoading) {
+    return (
+      <div className="min-h-[100dvh] w-full bg-canvas flex flex-col items-center justify-center gap-3 p-6">
+        <div className="w-10 h-10 rounded-xl bg-teal text-on-brand flex items-center justify-center animate-pulse">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <rect x="4" y="4" width="4.5" height="16" rx="1.5" fill="currentColor" />
+            <rect x="10" y="4" width="4.5" height="11" rx="1.5" fill="currentColor" />
+            <rect x="16" y="4" width="4.5" height="13.5" rx="1.5" fill="currentColor" />
+          </svg>
+        </div>
+        <span className="text-xs font-medium text-ink-secondary">Loading Prism Kanban...</span>
+      </div>
+    );
+  }
+
+  if (sync.configured && !sync.user && !guestMode) {
+    return (
+      <AuthScreen
+        sync={sync}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onContinueLocal={() => {
+          try {
+            window.localStorage.setItem("prism.auth.guest", "1");
+          } catch {
+            // ignore
+          }
+          setGuestMode(true);
+        }}
+        onAuthenticated={async () => {
+          try {
+            window.localStorage.removeItem("prism.auth.guest");
+          } catch {
+            // ignore
+          }
+          setGuestMode(false);
+          await sync.syncNow();
+        }}
+      />
+    );
+  }
+
   return (
     <>
       {isMobile ? (
@@ -499,9 +549,21 @@ export function App() {
             setSettingsTab("ai");
             setSettingsOpen(true);
           }}
+          onOpenAuth={() => {
+            try {
+              window.localStorage.removeItem("prism.auth.guest");
+            } catch {
+              // ignore
+            }
+            setGuestMode(false);
+          }}
           onSelectTask={setSelectedTask}
           onMoveTask={handleMoveTask}
           onToggleDone={handleToggleDone}
+          onCreateTask={async (folderId, columnId, title) => {
+            await api.createTask({ folderId, columnId, title });
+            await reloadAll();
+          }}
           onProcessOfflineQueue={handleProcessOfflineQueue}
           onWorkspaceImported={reloadWorkspace}
           onToast={showToast}

@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -15,6 +16,7 @@ import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from "./firebase
 
 export interface CloudSyncState {
   configured: boolean;
+  authLoading: boolean;
   user: User | null;
   status: SyncStatus;
   lastSyncedAt: string | null;
@@ -24,7 +26,32 @@ export interface CloudSyncState {
   signInEmail: (email: string, password: string) => Promise<void>;
   signUpEmail: (email: string, password: string) => Promise<void>;
   signInGoogle: () => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   signOutUser: () => Promise<void>;
+}
+
+export function formatFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code ?? "";
+  switch (code) {
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+      return "Incorrect email or password. Please check and try again.";
+    case "auth/email-already-in-use":
+      return "An account with this email already exists. Try signing in instead.";
+    case "auth/weak-password":
+      return "Use a password with at least 6 characters.";
+    case "auth/invalid-email":
+      return "Enter a valid email address.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Wait a moment and try again.";
+    case "auth/network-request-failed":
+      return "Network unavailable. You can continue on this device and sync later.";
+    case "auth/popup-closed-by-user":
+      return "Google sign-in was cancelled.";
+    default:
+      return err instanceof Error ? err.message : String(err);
+  }
 }
 
 function sanitizeSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
@@ -50,6 +77,7 @@ export async function pushWorkspaceToCloud(
 
 export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncState {
   const configured = isFirebaseConfigured();
+  const [authLoading, setAuthLoading] = useState<boolean>(configured);
   const [user, setUser] = useState<User | null>(null);
   const [status, setStatus] = useState<SyncStatus>(
     !configured ? "local" : typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "local"
@@ -73,11 +101,18 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
   }, [user]);
 
   useEffect(() => {
-    if (!configured) return;
+    if (!configured) {
+      setAuthLoading(false);
+      return;
+    }
     const auth = getFirebaseAuth();
-    if (!auth) return;
+    if (!auth) {
+      setAuthLoading(false);
+      return;
+    }
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
+      setAuthLoading(false);
       if (!u) {
         setStatus(navigator.onLine ? "local" : "offline");
       }
@@ -184,6 +219,12 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
     await signInWithPopup(auth, new GoogleAuthProvider());
   }, []);
 
+  const resetPassword = useCallback(async (email: string) => {
+    const auth = getFirebaseAuth();
+    if (!auth) throw new Error("Firebase is not configured in .env");
+    await sendPasswordResetEmail(auth, email.trim());
+  }, []);
+
   const signOutUser = useCallback(async () => {
     const auth = getFirebaseAuth();
     if (!auth) return;
@@ -192,6 +233,7 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
 
   return {
     configured,
+    authLoading,
     user,
     status,
     lastSyncedAt,
@@ -201,6 +243,7 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
     signInEmail,
     signUpEmail,
     signInGoogle,
+    resetPassword,
     signOutUser,
   };
 }

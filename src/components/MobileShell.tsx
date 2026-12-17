@@ -9,6 +9,8 @@ import {
   Download,
   Kanban,
   Key,
+  LogIn,
+  LogOut,
   Moon,
   Play,
   Plus,
@@ -29,6 +31,7 @@ import type {
   ThemeMode,
 } from "../types";
 import { CloudSyncPanel } from "./CloudSyncPanel";
+import { SlidingSegmented } from "./lapang/SlidingSegmented";
 import { ScheduleView } from "./ScheduleView";
 import { TimetableView } from "./TimetableView";
 
@@ -57,9 +60,11 @@ interface MobileShellProps {
   onStartFocus: (task: Task, session?: ScheduledSession) => void;
   onOpenImport: () => void;
   onOpenAiSettings: () => void;
+  onOpenAuth: () => void;
   onSelectTask: (task: Task) => void;
   onMoveTask: (taskId: string, targetColId: string, newOrder: number) => Promise<void>;
   onToggleDone: (task: Task) => Promise<void>;
+  onCreateTask: (folderId: string, columnId: string, title: string) => Promise<void>;
   onProcessOfflineQueue: () => Promise<void>;
   onWorkspaceImported: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -98,14 +103,18 @@ export function MobileShell({
   onStartFocus,
   onOpenImport,
   onOpenAiSettings,
+  onOpenAuth,
   onSelectTask,
   onMoveTask,
   onToggleDone,
+  onCreateTask,
   onProcessOfflineQueue,
   onWorkspaceImported,
   onToast,
 }: MobileShellProps) {
   const [boardColIndex, setBoardColIndex] = useState(0);
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [addingTask, setAddingTask] = useState(false);
   const pwaInstall = usePwaInstall();
 
   const assignmentOptions = useMemo(() => collectAssignments(tree), [tree]);
@@ -117,7 +126,7 @@ export function MobileShell({
       ? "Timetable"
       : activeTab === "boards"
       ? "Boards"
-      : "Sync & Settings";
+      : "Sync & Account";
 
   const syncLabel =
     sync.status === "synced"
@@ -134,21 +143,24 @@ export function MobileShell({
     ? (board?.tasks ?? []).filter((t) => t.column_id === activeCol.id)
     : [];
 
+  const handleQuickAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!board || !activeCol || !newTaskTitle.trim()) return;
+    setAddingTask(true);
+    try {
+      await onCreateTask(board.folder.id, activeCol.id, newTaskTitle.trim());
+      setNewTaskTitle("");
+    } finally {
+      setAddingTask(false);
+    }
+  };
+
   return (
-    <div
-      className="h-screen w-screen flex flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--color-bg-canvas)" }}
-    >
-      {/* Flat 52px Mobile Header */}
-      <header
-        className="h-[52px] shrink-0 flex items-center justify-between px-4 border-b"
-        style={{
-          backgroundColor: "var(--color-bg-chrome)",
-          borderColor: "var(--color-border-subtle)",
-        }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-base font-semibold truncate" style={{ color: "var(--color-text-primary)" }}>
+    <div className="h-[100dvh] w-screen flex flex-col overflow-hidden bg-canvas text-ink">
+      {/* Flat Mobile Header */}
+      <header className="min-h-[56px] pt-safe shrink-0 flex items-center justify-between px-4 border-b border-line bg-muted">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="text-[17px] font-bold tracking-[-0.015em] text-ink truncate">
             {title}
           </span>
         </div>
@@ -158,13 +170,9 @@ export function MobileShell({
             <button
               type="button"
               onClick={() => void pwaInstall.promptInstall()}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold"
-              style={{
-                backgroundColor: "var(--color-accent-primary)",
-                color: "var(--color-text-on-accent)",
-              }}
+              className="pressable flex items-center gap-1.5 px-3 min-h-[36px] rounded-full bg-teal text-on-brand text-[12px] font-bold"
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3.5 h-3.5" />
               <span>Install</span>
             </button>
           )}
@@ -172,20 +180,16 @@ export function MobileShell({
           <button
             type="button"
             onClick={() => onChangeTab("sync")}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium"
-            style={{
-              backgroundColor:
-                sync.status === "synced" ? "var(--color-accent-subtle)" : "var(--color-bg-surface)",
-              borderColor:
-                sync.status === "synced" ? "var(--color-border-accent)" : "var(--color-border-subtle)",
-              color:
-                sync.status === "synced" ? "var(--color-accent-text)" : "var(--color-text-secondary)",
-            }}
+            className={`pressable flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-full border text-[11px] font-semibold ${
+              sync.status === "synced"
+                ? "bg-teal-soft border-teal text-teal-dark"
+                : "bg-surface border-line text-ink-secondary"
+            }`}
           >
             {sync.status === "offline" ? (
-              <CloudOff className="w-3 h-3" />
+              <CloudOff className="w-3.5 h-3.5" />
             ) : (
-              <Cloud className="w-3 h-3" />
+              <Cloud className="w-3.5 h-3.5" />
             )}
             <span>{syncLabel}</span>
           </button>
@@ -193,13 +197,8 @@ export function MobileShell({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="p-2 rounded-lg border min-h-[36px] min-w-[36px] flex items-center justify-center"
-            style={{
-              backgroundColor: "var(--color-bg-surface)",
-              borderColor: "var(--color-border-subtle)",
-              color: "var(--color-text-secondary)",
-            }}
-            aria-label="Toggle theme"
+            className="pressable w-11 h-11 rounded-xl border border-line bg-surface text-ink-secondary flex items-center justify-center hover:text-ink"
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           >
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -232,101 +231,104 @@ export function MobileShell({
         )}
 
         {activeTab === "boards" && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-3.5">
             {/* Assignment Picker */}
-            <select
-              value={activeFolderId ?? ""}
-              onChange={(e) => {
-                onSelectFolder(e.target.value || null);
-                setBoardColIndex(0);
-              }}
-              className="w-full px-3 py-2.5 rounded-xl border text-xs font-medium outline-none min-h-[44px]"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-default)",
-                color: "var(--color-text-primary)",
-              }}
-            >
-              {assignmentOptions.length === 0 ? (
-                <option value="">No assignments yet — tap + to add</option>
-              ) : (
-                assignmentOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))
-              )}
-            </select>
+            <div className="space-y-1">
+              <label htmlFor="mobile-board-select" className="text-[11px] font-semibold text-ink-secondary">
+                Assignment board
+              </label>
+              <select
+                id="mobile-board-select"
+                value={activeFolderId ?? ""}
+                onChange={(e) => {
+                  onSelectFolder(e.target.value || null);
+                  setBoardColIndex(0);
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-line-strong bg-surface text-[14px] font-semibold text-ink outline-none min-h-[46px]"
+              >
+                {assignmentOptions.length === 0 ? (
+                  <option value="">No assignments yet: tap + to add a brief</option>
+                ) : (
+                  assignmentOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
 
             {/* Segmented Column Picker (To Do | Doing | Done) */}
             {activeColumns.length > 0 && (
-              <div
-                className="flex items-center p-1 rounded-xl border gap-1"
-                style={{
-                  backgroundColor: "var(--color-bg-chrome)",
-                  borderColor: "var(--color-border-subtle)",
-                }}
-              >
-                {activeColumns.map((col, idx) => {
-                  const active = col.id === activeCol?.id;
+              <SlidingSegmented
+                value={String(boardColIndex)}
+                onChange={(val) => setBoardColIndex(Number(val))}
+                options={activeColumns.map((col, idx) => {
                   const count = (board?.tasks ?? []).filter((t) => t.column_id === col.id).length;
-                  return (
-                    <button
-                      key={col.id}
-                      type="button"
-                      onClick={() => setBoardColIndex(idx)}
-                      className="flex-1 py-2 rounded-lg text-xs font-medium min-h-[40px] transition-colors"
-                      style={{
-                        backgroundColor: active ? "var(--color-bg-surface)" : "transparent",
-                        color: active ? "var(--color-text-primary)" : "var(--color-text-secondary)",
-                      }}
-                    >
-                      {col.name} ({count})
-                    </button>
-                  );
+                  return {
+                    value: String(idx),
+                    label: `${col.name} (${count})`,
+                  };
                 })}
-              </div>
+              />
+            )}
+
+            {/* Quick Add Task inside Active Column */}
+            {board && activeCol && (
+              <form onSubmit={handleQuickAddTask} className="flex items-center gap-2">
+                <input
+                  value={newTaskTitle}
+                  onChange={(e) => setNewTaskTitle(e.target.value)}
+                  placeholder={`Add task to ${activeCol.name}...`}
+                  className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-line bg-surface text-[14px] text-ink placeholder:text-ink-subtle outline-none focus:border-teal"
+                />
+                <button
+                  type="submit"
+                  disabled={addingTask || !newTaskTitle.trim()}
+                  className="pressable min-h-[44px] px-4 rounded-xl bg-teal text-on-brand text-[13px] font-bold disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </form>
             )}
 
             {/* Single-column Task List */}
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {activeColTasks.map((task) => {
                 const isDone = (activeCol?.name ?? "").toLowerCase() === "done";
                 return (
                   <div
                     key={task.id}
                     onClick={() => onSelectTask(task)}
-                    className="p-3.5 rounded-xl border space-y-2.5"
-                    style={{
-                      backgroundColor: "var(--color-bg-surface)",
-                      borderColor: "var(--color-border-subtle)",
-                    }}
+                    className="p-3.5 rounded-xl border border-line bg-surface space-y-3 active:bg-muted/40 transition-colors"
                   >
-                    <div className="flex items-start gap-2.5">
+                    <div className="flex items-start gap-3">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onToggleDone(task);
+                          void onToggleDone(task);
                         }}
-                        className="mt-0.5 shrink-0"
+                        className="mt-0.5 shrink-0 min-w-[28px] min-h-[28px] flex items-center justify-center"
+                        aria-label={isDone ? "Mark task incomplete" : "Mark task done"}
                       >
                         {isDone ? (
-                          <CheckCircle2 className="w-5 h-5" style={{ color: "var(--color-accent-text)" }} />
+                          <CheckCircle2 className="w-5 h-5 text-teal-dark" />
                         ) : (
-                          <Circle className="w-5 h-5" style={{ color: "var(--color-text-muted)" }} />
+                          <Circle className="w-5 h-5 text-ink-subtle" />
                         )}
                       </button>
                       <span
-                        className="flex-1 text-[13px] font-medium leading-snug"
-                        style={{ color: "var(--color-text-primary)" }}
+                        className={`flex-1 text-[14px] font-semibold leading-snug ${
+                          isDone ? "line-through text-ink-subtle" : "text-ink"
+                        }`}
                       >
                         {task.title}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <div className="flex items-center gap-2 text-[11px] font-mono" style={{ color: "var(--color-text-muted)" }}>
+                    <div className="flex items-center justify-between gap-2 pl-9">
+                      <div className="flex items-center gap-2 text-[11px] font-mono text-ink-subtle">
                         <span>{task.priority}</span>
                         <span>· {task.estimated_minutes || 45}m</span>
                         {task.due_date && <span>· {task.due_date.slice(5)}</span>}
@@ -336,13 +338,9 @@ export function MobileShell({
                         {activeColumns.length > 1 && (
                           <select
                             value={task.column_id}
-                            onChange={(e) => onMoveTask(task.id, e.target.value, 0)}
-                            className="px-2 py-1 rounded-md border text-[11px] outline-none"
-                            style={{
-                              backgroundColor: "var(--color-bg-chrome)",
-                              borderColor: "var(--color-border-subtle)",
-                              color: "var(--color-text-secondary)",
-                            }}
+                            onChange={(e) => void onMoveTask(task.id, e.target.value, 0)}
+                            aria-label="Move task column"
+                            className="min-h-[36px] px-2.5 rounded-lg border border-line bg-muted text-[12px] font-medium text-ink-secondary outline-none"
                           >
                             {activeColumns.map((c) => (
                               <option key={c.id} value={c.id}>
@@ -355,11 +353,7 @@ export function MobileShell({
                           <button
                             type="button"
                             onClick={() => onStartFocus(task)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: "var(--color-accent-primary)",
-                              color: "var(--color-text-on-accent)",
-                            }}
+                            className="pressable min-h-[36px] flex items-center gap-1 px-3 rounded-lg bg-teal text-on-brand text-[12px] font-bold"
                           >
                             <Play className="w-3 h-3" />
                             <span>Focus</span>
@@ -372,8 +366,13 @@ export function MobileShell({
               })}
 
               {activeColTasks.length === 0 && (
-                <div className="py-8 text-center text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  No tasks in {activeCol?.name ?? "this column"}.
+                <div className="p-6 rounded-xl border border-dashed border-line bg-surface/60 text-center space-y-1.5">
+                  <div className="text-[13px] font-semibold text-ink">
+                    No tasks in {activeCol?.name ?? "this column"}
+                  </div>
+                  <p className="text-[12px] text-ink-secondary">
+                    Add a task above or tap the + button to extract tasks from a brief or lecture audio.
+                  </p>
                 </div>
               )}
             </div>
@@ -381,29 +380,67 @@ export function MobileShell({
         )}
 
         {activeTab === "sync" && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto p-4 pb-8 space-y-3.5">
+            {/* Account Status Card */}
+            <div className="p-4 rounded-xl border border-line bg-surface flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-teal-soft text-teal-dark flex items-center justify-center font-bold text-sm shrink-0">
+                  {sync.user?.email ? sync.user.email.slice(0, 1).toUpperCase() : "L"}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[14px] font-bold text-ink truncate">
+                    {sync.user ? sync.user.email ?? "Signed in" : "Device-only mode"}
+                  </div>
+                  <div className="text-[12px] text-ink-secondary truncate">
+                    {sync.user
+                      ? "Cloud sync active across devices"
+                      : sync.configured
+                      ? "Sign in to sync across PC and phone"
+                      : "Local IndexedDB storage"}
+                  </div>
+                </div>
+              </div>
+              {sync.user ? (
+                <button
+                  type="button"
+                  onClick={() => void sync.signOutUser()}
+                  className="pressable shrink-0 flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border border-line bg-muted text-[12px] font-semibold text-ink-secondary hover:text-ink"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign out</span>
+                </button>
+              ) : sync.configured ? (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="pressable shrink-0 flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-teal text-on-brand text-[12px] font-bold"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Sign in</span>
+                </button>
+              ) : null}
+            </div>
+
             {/* Install Mobile App (PWA) */}
             <div
-              className="p-4 rounded-xl border flex items-center justify-between gap-3"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: pwaInstall.canInstall ? "var(--color-border-accent)" : "var(--color-border-subtle)",
-              }}
+              className={`p-4 rounded-xl border bg-surface flex items-center justify-between gap-3 ${
+                pwaInstall.canInstall ? "border-teal" : "border-line"
+              }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Smartphone className="w-4 h-4 shrink-0" style={{ color: "var(--color-accent-text)" }} />
+              <div className="flex items-center gap-3 min-w-0">
+                <Smartphone className="w-4 h-4 shrink-0 text-teal-dark" />
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
+                  <div className="text-[13px] font-semibold text-ink">
                     {pwaInstall.isStandalone ? "Installed as Mobile App ✓" : "Install Mobile App"}
                   </div>
-                  <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                  <div className="text-[12px] text-ink-secondary">
                     {pwaInstall.isStandalone
                       ? "Running standalone with offline cache"
                       : pwaInstall.isIos
-                      ? "In Safari, tap Share (↑) → Add to Home Screen"
+                      ? "In Safari, tap Share then Add to Home Screen"
                       : pwaInstall.canInstall
                       ? "Add Prism Kanban to your home screen"
-                      : "Use browser menu (⋮) → Install app / Add to Home Screen"}
+                      : "Use browser menu then Install app"}
                   </div>
                 </div>
               </div>
@@ -411,11 +448,7 @@ export function MobileShell({
                 <button
                   type="button"
                   onClick={() => void pwaInstall.promptInstall()}
-                  className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold"
-                  style={{
-                    backgroundColor: "var(--color-accent-primary)",
-                    color: "var(--color-text-on-accent)",
-                  }}
+                  className="pressable shrink-0 flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-teal text-on-brand text-[12px] font-bold"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Install</span>
@@ -424,63 +457,43 @@ export function MobileShell({
             </div>
 
             {/* Offline Brief Queue Card */}
-            <div
-              className="p-4 rounded-xl border space-y-2.5"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-subtle)",
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
-                    Offline Brief Queue ({queuedBriefs.length})
-                  </div>
-                  <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-                    Briefs added offline are stored locally and extracted when online.
-                  </div>
+            <div className="p-4 rounded-xl border border-line bg-surface flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] font-semibold text-ink">
+                  Offline Brief Queue ({queuedBriefs.length})
                 </div>
-                {queuedBriefs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onProcessOfflineQueue}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold"
-                    style={{
-                      backgroundColor: "var(--color-accent-primary)",
-                      color: "var(--color-text-on-accent)",
-                    }}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Process</span>
-                  </button>
-                )}
+                <div className="text-[12px] text-ink-secondary">
+                  Briefs added offline extract automatically when online.
+                </div>
               </div>
+              {queuedBriefs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onProcessOfflineQueue}
+                  className="pressable shrink-0 flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-teal text-on-brand text-[12px] font-bold"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Process</span>
+                </button>
+              )}
             </div>
 
             {/* Device BYOK Settings */}
             <button
               type="button"
               onClick={onOpenAiSettings}
-              className="w-full p-4 rounded-xl border flex items-center justify-between"
-              style={{
-                backgroundColor: "var(--color-bg-surface)",
-                borderColor: "var(--color-border-subtle)",
-              }}
+              className="pressable w-full p-4 rounded-xl border border-line bg-surface flex items-center justify-between min-h-[56px]"
             >
-              <div className="flex items-center gap-2.5 text-left">
-                <Key className="w-4 h-4" style={{ color: "var(--color-accent-text)" }} />
+              <div className="flex items-center gap-3 text-left">
+                <Key className="w-4 h-4 text-teal-dark shrink-0" />
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
-                    AI Model & API Key (BYOK)
-                  </div>
-                  <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-                    Configure Gemini/OpenAI/Anthropic key on this phone
+                  <div className="text-[13px] font-semibold text-ink">AI Model & API Key (BYOK)</div>
+                  <div className="text-[12px] text-ink-secondary">
+                    Configure Gemini, OpenAI, or Anthropic key on this phone
                   </div>
                 </div>
               </div>
-              <span className="text-xs font-medium" style={{ color: "var(--color-accent-text)" }}>
-                Edit
-              </span>
+              <span className="text-[12px] font-bold text-teal-dark">Edit</span>
             </button>
 
             <CloudSyncPanel
@@ -494,11 +507,8 @@ export function MobileShell({
 
       {/* Fixed 5-Slot Bottom Tab Bar: Today | Timetable | + | Boards | Sync */}
       <nav
-        className="shrink-0 border-t px-2 pt-1.5 pb-safe flex items-center justify-around"
-        style={{
-          backgroundColor: "var(--color-bg-chrome)",
-          borderColor: "var(--color-border-subtle)",
-        }}
+        aria-label="Primary navigation"
+        className="shrink-0 border-t border-line bg-muted px-2 pt-1.5 pb-safe flex items-center justify-around"
       >
         {(
           [
@@ -511,12 +521,13 @@ export function MobileShell({
             <button
               key={id}
               type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => onChangeTab(id)}
-              className="flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[48px] rounded-lg text-[11px] font-medium"
-              style={{
-                color: active ? "var(--color-accent-text)" : "var(--color-text-secondary)",
-              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-w-[60px] min-h-[52px] rounded-xl text-[11px] font-semibold transition-colors ${
+                active ? "text-teal-dark" : "text-ink-secondary hover:text-ink"
+              }`}
             >
+              {active && <span className="absolute top-0.5 w-5 h-0.5 rounded-full bg-teal" />}
               <Icon className="w-5 h-5" />
               <span>{label}</span>
             </button>
@@ -527,19 +538,12 @@ export function MobileShell({
         <button
           type="button"
           onClick={onOpenImport}
-          className="relative -mt-3 w-12 h-12 rounded-full flex items-center justify-center transition-transform active:scale-95"
-          style={{
-            backgroundColor: "var(--color-accent-primary)",
-            color: "var(--color-text-on-accent)",
-          }}
-          aria-label="Add Brief"
+          className="pressable relative -mt-4 w-12 h-12 rounded-full bg-teal text-on-brand ring-4 ring-canvas flex items-center justify-center"
+          aria-label="Import Brief or Lecture Audio"
         >
-          <Plus className="w-6 h-6" />
+          <Plus className="w-6 h-6" strokeWidth={2.5} />
           {queuedBriefs.length > 0 && (
-            <span
-              className="absolute -top-1 -right-1 w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              style={{ backgroundColor: "var(--accent-lemon)", color: "#1f1900" }}
-            >
+            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-lemon text-[#1f1900] text-[10px] font-bold flex items-center justify-center">
               {queuedBriefs.length}
             </span>
           )}
@@ -556,12 +560,13 @@ export function MobileShell({
             <button
               key={id}
               type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => onChangeTab(id)}
-              className="flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[48px] rounded-lg text-[11px] font-medium"
-              style={{
-                color: active ? "var(--color-accent-text)" : "var(--color-text-secondary)",
-              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-w-[60px] min-h-[52px] rounded-xl text-[11px] font-semibold transition-colors ${
+                active ? "text-teal-dark" : "text-ink-secondary hover:text-ink"
+              }`}
             >
+              {active && <span className="absolute top-0.5 w-5 h-0.5 rounded-full bg-teal" />}
               <Icon className="w-5 h-5" />
               <span>{label}</span>
             </button>

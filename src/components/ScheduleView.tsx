@@ -529,7 +529,7 @@ export function ScheduleView({
   ].sort((a, b) => a.start.localeCompare(b.start));
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 md:p-6">
+    <div className="flex-1 overflow-y-auto p-4 pb-8 md:p-6">
       <div className="max-w-5xl mx-auto space-y-4">
         {/* Lapang Header Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -603,7 +603,7 @@ export function ScheduleView({
                 <div className="flex items-center gap-2 text-xs text-urgent-ink">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-urgent" />
                   <span>
-                    {missedSessions.length} past session(s) missed — latest:{" "}
+                    {missedSessions.length} past session(s) missed, latest:{" "}
                     <strong>{missedSessions[0].stepTitle}</strong>
                   </span>
                 </div>

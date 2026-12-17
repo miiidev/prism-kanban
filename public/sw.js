@@ -1,4 +1,4 @@
-const APP_CACHE = "prism-kanban-shell-v1";
+const APP_CACHE = "prism-kanban-shell-v2";
 const SHARE_CACHE = "prism-share-v1";
 const CORE_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 

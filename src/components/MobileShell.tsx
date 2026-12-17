@@ -6,17 +6,20 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Download,
   Kanban,
   Key,
   Moon,
   Play,
   Plus,
   RefreshCw,
+  Smartphone,
   Sun,
 } from "lucide-react";
 import type { WeekdayIndex } from "../lib/lapang/dates";
 import type { PlanRecord, TimetableData } from "../lib/lapang/schedule/types";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
+import { usePwaInstall } from "../lib/web/usePwaInstall";
 import type {
   BoardData,
   FolderNode,
@@ -103,6 +106,7 @@ export function MobileShell({
   onToast,
 }: MobileShellProps) {
   const [boardColIndex, setBoardColIndex] = useState(0);
+  const pwaInstall = usePwaInstall();
 
   const assignmentOptions = useMemo(() => collectAssignments(tree), [tree]);
 
@@ -150,6 +154,21 @@ export function MobileShell({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {pwaInstall.canInstall && (
+            <button
+              type="button"
+              onClick={() => void pwaInstall.promptInstall()}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold"
+              style={{
+                backgroundColor: "var(--color-accent-primary)",
+                color: "var(--color-text-on-accent)",
+              }}
+            >
+              <Download className="w-3 h-3" />
+              <span>Install</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onChangeTab("sync")}
@@ -363,6 +382,47 @@ export function MobileShell({
 
         {activeTab === "sync" && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* Install Mobile App (PWA) */}
+            <div
+              className="p-4 rounded-xl border flex items-center justify-between gap-3"
+              style={{
+                backgroundColor: "var(--color-bg-surface)",
+                borderColor: pwaInstall.canInstall ? "var(--color-border-accent)" : "var(--color-border-subtle)",
+              }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Smartphone className="w-4 h-4 shrink-0" style={{ color: "var(--color-accent-text)" }} />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
+                    {pwaInstall.isStandalone ? "Installed as Mobile App ✓" : "Install Mobile App"}
+                  </div>
+                  <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                    {pwaInstall.isStandalone
+                      ? "Running standalone with offline cache"
+                      : pwaInstall.isIos
+                      ? "In Safari, tap Share (↑) → Add to Home Screen"
+                      : pwaInstall.canInstall
+                      ? "Add Prism Kanban to your home screen"
+                      : "Use browser menu (⋮) → Install app / Add to Home Screen"}
+                  </div>
+                </div>
+              </div>
+              {pwaInstall.canInstall && (
+                <button
+                  type="button"
+                  onClick={() => void pwaInstall.promptInstall()}
+                  className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                  style={{
+                    backgroundColor: "var(--color-accent-primary)",
+                    color: "var(--color-text-on-accent)",
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Install</span>
+                </button>
+              )}
+            </div>
+
             {/* Offline Brief Queue Card */}
             <div
               className="p-4 rounded-xl border space-y-2.5"

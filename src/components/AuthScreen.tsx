@@ -164,32 +164,32 @@ export function AuthScreen({
           ]}
         />
 
-        {/* Google Sign-In on Web / Mobile PWA */}
-        {!isTauri() && (
-          <>
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={handleGoogle}
-              className="pressable w-full min-h-[48px] px-4 rounded-xl border border-line-strong bg-surface text-ink text-[14px] font-semibold flex items-center justify-center gap-2.5 hover:bg-muted disabled:opacity-60"
-            >
-              {busy === "google" ? (
-                <Loader2 className="w-4 h-4 animate-spin text-teal-dark" />
-              ) : (
-                <GoogleGlyph />
-              )}
-              <span>Continue with Google</span>
-            </button>
+        {/* Google Sign-In on Desktop (browser handoff) & Web/Mobile */}
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={handleGoogle}
+          className="pressable w-full min-h-[48px] px-4 rounded-xl border border-line-strong bg-surface text-ink text-[14px] font-semibold flex items-center justify-center gap-2.5 hover:bg-muted disabled:opacity-60"
+        >
+          {busy === "google" ? (
+            <Loader2 className="w-4 h-4 animate-spin text-teal-dark" />
+          ) : (
+            <GoogleGlyph />
+          )}
+          <span>
+            {busy === "google" && isTauri()
+              ? "Complete sign-in in your browser..."
+              : "Continue with Google"}
+          </span>
+        </button>
 
-            <div className="flex items-center gap-3">
-              <div className="h-px flex-1 bg-line" />
-              <span className="text-[11px] font-medium text-ink-subtle">
-                or continue with email
-              </span>
-              <div className="h-px flex-1 bg-line" />
-            </div>
-          </>
-        )}
+        <div className="flex items-center gap-3">
+          <div className="h-px flex-1 bg-line" />
+          <span className="text-[11px] font-medium text-ink-subtle">
+            or continue with email
+          </span>
+          <div className="h-px flex-1 bg-line" />
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">

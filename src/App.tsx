@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, offlineBriefQueue, toggleWindowFullscreen } from "./api/client";
+import { api, isTauri, offlineBriefQueue, toggleWindowFullscreen } from "./api/client";
 import { AuthScreen } from "./components/AuthScreen";
 import { BreadcrumbBar } from "./components/BreadcrumbBar";
+import { DesktopAuthBridge } from "./components/DesktopAuthBridge";
 import { FocusView } from "./components/FocusView";
 import { FolderDrawer } from "./components/FolderDrawer";
 import { FolderGridView } from "./components/FolderGridView";
@@ -568,6 +569,21 @@ export function App() {
     const found = findNodeAndPath(tree, activeFocus.task.folder_id);
     return found?.node.name ?? null;
   }, [activeFocus, tree]);
+
+  if (!isTauri() && typeof window !== "undefined") {
+    const bridgeParams = new URLSearchParams(window.location.search);
+    const portRaw = bridgeParams.get("desktopAuthPort");
+    const bridgeState = bridgeParams.get("state");
+    const bridgePort = portRaw ? Number(portRaw) : NaN;
+    if (
+      Number.isInteger(bridgePort) &&
+      bridgePort >= 1024 &&
+      bridgePort <= 65535 &&
+      bridgeState
+    ) {
+      return <DesktopAuthBridge port={bridgePort} state={bridgeState} />;
+    }
+  }
 
   if (sync.authLoading) {
     return (

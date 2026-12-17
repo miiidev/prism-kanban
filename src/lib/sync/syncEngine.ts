@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -211,11 +212,26 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
   }, []);
 
   const signInGoogle = useCallback(async () => {
-    if (isTauri()) {
-      throw new Error("Use Email/Password sign-in inside the Windows desktop app.");
-    }
     const auth = getFirebaseAuth();
     if (!auth) throw new Error("Firebase is not configured in .env");
+
+    if (isTauri()) {
+      const bridgeBaseUrl =
+        (import.meta.env.VITE_DESKTOP_AUTH_URL as string | undefined)?.trim() ||
+        "https://lapang-mauve.vercel.app";
+      const { invoke } = await import("@tauri-apps/api/core");
+      const tokens = await invoke<{
+        id_token?: string | null;
+        access_token?: string | null;
+      }>("start_desktop_google_auth", { bridgeBaseUrl });
+      const credential = GoogleAuthProvider.credential(
+        tokens.id_token ?? null,
+        tokens.access_token ?? null
+      );
+      await signInWithCredential(auth, credential);
+      return;
+    }
+
     await signInWithPopup(auth, new GoogleAuthProvider());
   }, []);
 

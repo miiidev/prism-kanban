@@ -8,7 +8,7 @@ import {
   Shield,
   Upload,
 } from "lucide-react";
-import { api, isTauri } from "../api/client";
+import { api } from "../api/client";
 import { parseLapangBackupJson } from "../lib/lapang/bridge";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
 import type { WorkspaceSnapshot } from "../types";
@@ -191,20 +191,31 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
                 {authBusy ? "Please wait..." : isSignUp ? "Create Account" : "Sign In"}
               </button>
 
-              {!isTauri() && (
-                <button
-                  type="button"
-                  onClick={() => sync.signInGoogle().catch((e) => setAuthError(String(e)))}
-                  className="px-3 py-1.5 rounded-lg border text-xs font-medium"
-                  style={{
-                    backgroundColor: "var(--color-bg-surface)",
-                    borderColor: "var(--color-border-default)",
-                    color: "var(--color-text-primary)",
-                  }}
-                >
-                  Continue with Google
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={async () => {
+                  setAuthBusy(true);
+                  setAuthError(null);
+                  try {
+                    await sync.signInGoogle();
+                    await sync.syncNow();
+                    onToast("Signed in with Google");
+                  } catch (e) {
+                    setAuthError(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setAuthBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg border text-xs font-medium disabled:opacity-60"
+                style={{
+                  backgroundColor: "var(--color-bg-surface)",
+                  borderColor: "var(--color-border-default)",
+                  color: "var(--color-text-primary)",
+                }}
+              >
+                Continue with Google
+              </button>
 
               <button
                 type="button"

@@ -1,4 +1,5 @@
 mod ai_extractor;
+mod auth_bridge;
 mod clipboard;
 mod db;
 mod models;
@@ -17,6 +18,13 @@ use models::{
 
 pub struct AppState {
     pub db: Mutex<Connection>,
+}
+
+#[tauri::command]
+async fn start_desktop_google_auth(
+    bridge_base_url: String,
+) -> Result<auth_bridge::DesktopGoogleTokens, String> {
+    auth_bridge::start_google_auth(bridge_base_url).await
 }
 
 #[tauri::command]
@@ -332,6 +340,7 @@ pub fn run() {
             update_session_status,
             export_workspace_json,
             import_workspace_json,
+            start_desktop_google_auth,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Prism Kanban");

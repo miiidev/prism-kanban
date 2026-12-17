@@ -34,16 +34,21 @@ async function deliverTokensToDesktop(
   }
 
   const callbackUrl = `http://127.0.0.1:${port}/callback`;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 6000);
   try {
     const res = await fetch(callbackUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ state, idToken, accessToken }),
+      signal: controller.signal,
     });
+    window.clearTimeout(timeoutId);
     if (!res.ok) {
       throw new Error(`Desktop app returned status ${res.status}`);
     }
   } catch {
+    window.clearTimeout(timeoutId);
     const form = document.createElement("form");
     form.method = "POST";
     form.action = callbackUrl;
@@ -65,6 +70,7 @@ async function deliverTokensToDesktop(
 
 export function DesktopAuthBridge({ port, state, fromRedirect = false }: DesktopAuthBridgeProps) {
   const [busy, setBusy] = useState(false);
+  const [statusText, setStatusText] = useState("Completing sign-in...");
   const [checkingRedirect, setCheckingRedirect] = useState(true);
   const [done, setDone] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
@@ -141,6 +147,7 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
 
   const handleGoogleSignIn = async () => {
     setBusy(true);
+    setStatusText("Opening Google sign-in...");
     setError(null);
     try {
       const auth = getFirebaseAuth();
@@ -150,6 +157,7 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
 
       persistPending();
       const result = await signInWithPopup(auth, new GoogleAuthProvider());
+      setStatusText("Sending sign-in to Prism Kanban Desktop...");
       const cred = GoogleAuthProvider.credentialFromResult(result);
       await deliverTokensToDesktop(
         port,
@@ -229,7 +237,7 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
                 {busy ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Completing sign-in...</span>
+                    <span>{statusText}</span>
                   </>
                 ) : (
                   <>

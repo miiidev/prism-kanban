@@ -228,7 +228,7 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
     if (isTauri()) {
       const bridgeBaseUrl =
         (import.meta.env.VITE_DESKTOP_AUTH_URL as string | undefined)?.trim() ||
-        "https://lapang-mauve.vercel.app";
+        (import.meta.env.DEV ? window.location.origin : "https://lapang-mauve.vercel.app");
       const { invoke } = await import("@tauri-apps/api/core");
       const tokens = await invoke<{
         id_token?: string | null;

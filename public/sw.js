@@ -1,4 +1,4 @@
-const APP_CACHE = "prism-kanban-shell-v2";
+const APP_CACHE = "prism-kanban-shell-v3";
 const SHARE_CACHE = "prism-share-v1";
 const CORE_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
@@ -31,6 +31,22 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         try {
           const formData = await event.request.formData();
+          const file = formData.get("brief");
+          if (file && typeof file === "object" && "arrayBuffer" in file && file.size > 0) {
+            const cache = await caches.open(SHARE_CACHE);
+            const buf = await file.arrayBuffer();
+            await cache.put(
+              "/__shared_file__",
+              new Response(buf, {
+                headers: {
+                  "Content-Type": file.type || "application/octet-stream",
+                  "X-Shared-Filename": encodeURIComponent(file.name || "shared-brief"),
+                },
+              })
+            );
+            return Response.redirect("/?shared=file", 303);
+          }
+
           const title = formData.get("title") || "";
           const text = formData.get("text") || "";
           const sharedUrl = formData.get("url") || "";
@@ -80,6 +96,40 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(() => cached);
       return cached || networkFetch;
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+
+  if (event.action === "snooze" && data.reminder) {
+    event.waitUntil(
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientsList) => {
+        for (const client of clientsList) {
+          client.postMessage({ type: "PRISM_SNOOZE_REMINDER", reminder: data.reminder });
+        }
+      })
+    );
+    return;
+  }
+
+  const targetUrl = typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientsList) => {
+      for (const client of clientsList) {
+        if ("focus" in client) {
+          await client.focus();
+          if ("navigate" in client && targetUrl !== "/") {
+            await client.navigate(targetUrl).catch(() => {});
+          }
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetUrl);
+      }
     })
   );
 });

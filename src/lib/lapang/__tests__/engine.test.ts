@@ -9,6 +9,9 @@ import { parseTimetableIcs } from "../timetable/parseIcs";
 import { parseTimetablePortalInput, SAMPLE_PORTAL_PASTE } from "../timetable/parseText";
 import { buildWhatsAppSummary } from "../whatsappSummary";
 import { DEFAULT_TIMETABLE, lapangPlansToSessions, prismToLapangPlans } from "../bridge";
+import { toEpochMY } from "../dates";
+import { DEFAULT_PREFS, mergePrefs, parsePrefs } from "../../prefs";
+import { computeReminders, isWithinQuietHours } from "../../reminders/plan";
 
 describe("Lapang pure-TS engines & Prism bridge", () => {
   it("parses Malaysian portal paste with EN & BM days and military times", () => {
@@ -160,5 +163,104 @@ describe("Lapang pure-TS engines & Prism bridge", () => {
     });
     expect(missed.length).toBeGreaterThan(0);
     expect(getMalaysianHolidayName("2026-12-25")).toBe("Christmas Day");
+  });
+
+  it("parses and merges device preferences safely", () => {
+    expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs("{broken-json")).toEqual(DEFAULT_PREFS);
+
+    const partial = parsePrefs(JSON.stringify({ theme: "dark", reminders: { enabled: true } }));
+    expect(partial.theme).toBe("dark");
+    expect(partial.reminders.enabled).toBe(true);
+    expect(partial.reminders.leadMinutes).toBe(10);
+
+    const patched = mergePrefs(partial, { focus: { vibrate: false } });
+    expect(patched.focus.vibrate).toBe(false);
+    expect(patched.focus.wakeLock).toBe(true);
+  });
+
+  it("evaluates quiet hours across overnight wrap and schedules reminders", () => {
+    expect(isWithinQuietHours("23:30", "23:00", "07:00")).toBe(true);
+    expect(isWithinQuietHours("06:15", "23:00", "07:00")).toBe(true);
+    expect(isWithinQuietHours("14:00", "23:00", "07:00")).toBe(false);
+    expect(isWithinQuietHours("13:30", "13:00", "14:00")).toBe(true);
+
+    const plans = [
+      {
+        id: "p1",
+        title: "CSC253",
+        rev: 1,
+        createdAt: "2026-12-17T00:00:00Z",
+        updatedAt: "2026-12-17T00:00:00Z",
+        data: {
+          version: 1 as const,
+          source: "manual" as const,
+          model: null,
+          shortLabel: "CSC253",
+          color: "teal" as const,
+          deliverables: [
+            {
+              id: "d1",
+              name: "Lab 2",
+              due_date: "2026-12-20",
+              due_time: null,
+              due_date_assumed: false,
+              date_confirmed: true,
+              weight_percent: 20,
+            },
+          ],
+          rubric: [],
+          format_requirements: { word_count: null, citation_style: null, other: null },
+          warnings: [],
+          settings: { bufferDays: 1 },
+          steps: [
+            {
+              id: "s1",
+              title: "Implement BST",
+              order: 0,
+              est_hours: 1,
+              linked_criterion: null,
+              deliverable_id: "d1",
+              uncertain: false,
+              done: false,
+              unscheduled_hours: 0,
+              sessions: [
+                {
+                  id: "sess1",
+                  date: "2026-12-17",
+                  start: "14:00",
+                  end: "15:00",
+                  done: false,
+                },
+                {
+                  id: "sessQuiet",
+                  date: "2026-12-17",
+                  start: "23:30",
+                  end: "23:55",
+                  done: false,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+
+    const prefs = mergePrefs(DEFAULT_PREFS, {
+      reminders: { enabled: true, leadMinutes: 10, gapAlerts: true, morningPlan: false },
+    });
+
+    const reminders = computeReminders({
+      plans,
+      timetable: DEFAULT_TIMETABLE,
+      prefs,
+      nowMs: toEpochMY("2026-12-17", "13:30"),
+      horizonMs: 12 * 60 * 60 * 1000,
+    });
+
+    const sessionAlerts = reminders.filter((r) => r.kind === "session");
+    expect(sessionAlerts.some((r) => r.url.includes("sess1"))).toBe(true);
+    expect(sessionAlerts.some((r) => r.url.includes("sessQuiet"))).toBe(false);
+    expect(reminders.some((r) => r.kind === "gap")).toBe(true);
   });
 });

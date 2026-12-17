@@ -7,6 +7,8 @@ import { FolderDrawer } from "./components/FolderDrawer";
 import { FolderGridView } from "./components/FolderGridView";
 import { ImportBriefModal } from "./components/ImportBriefModal";
 import { KanbanBoard } from "./components/KanbanBoard";
+import { CheckinSheet } from "./components/lapang/CheckinSheet";
+import { ReminderScheduler } from "./components/lapang/ReminderScheduler";
 import { MobileShell, type MobileTab } from "./components/MobileShell";
 import { ScheduleView } from "./components/ScheduleView";
 import { SettingsModal } from "./components/SettingsModal";
@@ -21,6 +23,13 @@ import {
 import { getNowTimeMY, getTodayMY, type WeekdayIndex } from "./lib/lapang/dates";
 import { reshuffleAllPlans } from "./lib/lapang/schedule/multiPlan";
 import type { PlanRecord, TimetableData } from "./lib/lapang/schedule/types";
+import {
+  PREFS_STORAGE_KEY,
+  resolveTheme,
+  type ThemePref,
+  updatePrefs,
+  usePrefs,
+} from "./lib/prefs";
 import { useCloudSync } from "./lib/sync/syncEngine";
 import type {
   AiSettingsView,
@@ -77,6 +86,12 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [clipboardSnip, setClipboardSnip] = useState<string | null>(null);
   const [sharedText, setSharedText] = useState<string | null>(null);
+  const [sharedFile, setSharedFile] = useState<{
+    name: string;
+    mimeType: string;
+    base64: string;
+  } | null>(null);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"ai" | "sync">("ai");
   const [activeFocus, setActiveFocus] = useState<{
@@ -86,11 +101,16 @@ export function App() {
 
   const [queuedBriefs, setQueuedBriefs] = useState<QueuedBriefItem[]>([]);
   const [aiSettings, setAiSettings] = useState<AiSettingsView | null>(null);
-  const [theme, setTheme] = useState<ThemeMode>(() =>
-    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches
-      ? "light"
-      : "dark"
+  const prefs = usePrefs();
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false
   );
+  const theme: ThemeMode = useMemo(() => {
+    if (prefs.theme === "light" || prefs.theme === "dark") return prefs.theme;
+    return systemDark ? "dark" : "light";
+  }, [prefs.theme, systemDark]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [guestMode, setGuestMode] = useState<boolean>(() => {
     try {
@@ -110,8 +130,20 @@ export function App() {
     const mq = window.matchMedia("(max-width: 767px)");
     const listener = (e: MediaQueryListEvent) => setIsMobile(e.matches);
     mq.addEventListener("change", listener);
-    return () => mq.removeEventListener("change", listener);
+
+    const colorMq = window.matchMedia("(prefers-color-scheme: dark)");
+    const colorListener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    colorMq.addEventListener("change", colorListener);
+
+    return () => {
+      mq.removeEventListener("change", listener);
+      colorMq.removeEventListener("change", colorListener);
+    };
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   const refreshScheduleData = useCallback(async () => {
     const [tasksList, ttRec, sessList] = await Promise.all([
@@ -164,11 +196,12 @@ export function App() {
         setAiSettings(settings);
         setQueuedBriefs(queue);
 
-        const initialTheme: ThemeMode =
-          savedTheme ??
-          (window.matchMedia("(max-width: 767px)").matches ? "light" : "dark");
-        setTheme(initialTheme);
-        document.documentElement.dataset.theme = initialTheme;
+        if (window.localStorage.getItem(PREFS_STORAGE_KEY) === null) {
+          const initialTheme: ThemeMode =
+            savedTheme ??
+            (window.matchMedia("(max-width: 767px)").matches ? "light" : "dark");
+          updatePrefs({ theme: initialTheme });
+        }
 
         const firstAssign = t[0]?.children[0]?.children[0];
         if (firstAssign) {
@@ -176,6 +209,7 @@ export function App() {
         }
 
         // If no sessions scheduled yet, run deterministic initial schedule
+        let currentSessions = sched.sessList;
         if (sched.sessList.length === 0 && sched.tasksList.length > 0) {
           const initPlans = prismToLapangPlans(t, sched.tasksList, []);
           const res = reshuffleAllPlans({
@@ -188,12 +222,39 @@ export function App() {
           if (nextSessions.length > 0) {
             const saved = await api.replaceScheduledSessions(nextSessions);
             setSessions(saved);
+            currentSessions = saved;
           }
         }
 
-        // Check PWA share_target handoff (?shared=1)
+        // Check PWA share_target handoff (?shared=1 or ?shared=file) and deep-links
         const params = new URLSearchParams(window.location.search);
-        if (params.get("shared") === "1" && "caches" in window) {
+        const sharedParam = params.get("shared");
+        if (sharedParam === "file" && "caches" in window) {
+          const cache = await caches.open("prism-share-v1");
+          const resp = await cache.match("/__shared_file__");
+          if (resp) {
+            const rawName = resp.headers.get("X-Shared-Filename") || "shared-brief";
+            const fileName = decodeURIComponent(rawName);
+            const mimeType = resp.headers.get("Content-Type") || "application/octet-stream";
+            const blob = await resp.blob();
+            const base64 = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const resStr = typeof reader.result === "string" ? reader.result : "";
+                const commaIdx = resStr.indexOf(",");
+                resolve(commaIdx >= 0 ? resStr.slice(commaIdx + 1) : resStr);
+              };
+              reader.onerror = () => resolve("");
+              reader.readAsDataURL(blob);
+            });
+            await cache.delete("/__shared_file__");
+            if (base64) {
+              setSharedFile({ name: fileName, mimeType, base64 });
+              setImportOpen(true);
+            }
+          }
+          window.history.replaceState({}, "", window.location.pathname);
+        } else if (sharedParam === "1" && "caches" in window) {
           const cache = await caches.open("prism-share-v1");
           const resp = await cache.match("/__shared_brief__");
           if (resp) {
@@ -206,7 +267,26 @@ export function App() {
           }
           window.history.replaceState({}, "", window.location.pathname);
         }
+
+        const focusSessionId = params.get("focusSession");
+        if (focusSessionId) {
+          const matchedSess = currentSessions.find((s) => s.id === focusSessionId);
+          const matchedTask = matchedSess
+            ? sched.tasksList.find((tk) => tk.id === matchedSess.task_id)
+            : undefined;
+          if (matchedSess && matchedTask) {
+            setActiveFocus({ task: matchedTask, session: matchedSess });
+          }
+          window.history.replaceState({}, "", window.location.pathname);
+        } else if (params.get("tab") === "today") {
+          setMobileTab("today");
+          setMode("schedule");
+          window.history.replaceState({}, "", window.location.pathname);
+        }
+
+        setWorkspaceReady(true);
       } catch (e) {
+        setWorkspaceReady(true);
         showToast(String(e));
       }
     })();
@@ -218,7 +298,7 @@ export function App() {
       const q = await offlineBriefQueue.list();
       setQueuedBriefs(q);
       if (q.length > 0) {
-        showToast(`Back online — ${q.length} queued brief(s) ready in Sync`);
+        showToast(`Back online: ${q.length} queued brief(s) ready in Sync`);
       }
     };
     window.addEventListener("online", onOnline);
@@ -300,11 +380,15 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showToast]);
 
+  const handleChangeThemePref = async (next: ThemePref) => {
+    updatePrefs({ theme: next });
+    const resolved = resolveTheme(next, isMobile);
+    await api.saveTheme(resolved);
+  };
+
   const handleToggleTheme = async () => {
     const next: ThemeMode = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    await api.saveTheme(next);
+    await handleChangeThemePref(next);
   };
 
   const reloadAll = useCallback(async () => {
@@ -428,9 +512,16 @@ export function App() {
     showToast(`Completed "${task.title}"`);
   };
 
+  const handleRescheduleFocusSession = async (session: ScheduledSession) => {
+    await api.updateSessionStatus(session.id, "missed");
+    setActiveFocus(null);
+    await handleReshuffle();
+    showToast("Moved session to a fresh gap");
+  };
+
   const handleProcessOfflineQueue = async () => {
     if (!navigator.onLine) {
-      showToast("Still offline — connect to internet first");
+      showToast("Still offline. Connect to internet first.");
       return;
     }
     const items = await offlineBriefQueue.list();
@@ -473,6 +564,12 @@ export function App() {
     if (!nextSess) return null;
     return allTasks.find((t) => t.id === nextSess.task_id)?.title ?? null;
   }, [allTasks, sessions]);
+
+  const focusCourseLabel = useMemo(() => {
+    if (!activeFocus) return null;
+    const found = findNodeAndPath(tree, activeFocus.task.folder_id);
+    return found?.node.name ?? null;
+  }, [activeFocus, tree]);
 
   if (sync.authLoading) {
     return (
@@ -523,7 +620,9 @@ export function App() {
           activeTab={mobileTab}
           onChangeTab={setMobileTab}
           theme={theme}
+          themePref={prefs.theme}
           onToggleTheme={handleToggleTheme}
+          onChangeThemePref={handleChangeThemePref}
           sync={sync}
           plans={lapangPlans}
           timetable={timetable}
@@ -543,6 +642,7 @@ export function App() {
           onOpenImport={() => {
             setClipboardSnip(null);
             setSharedText(null);
+            setSharedFile(null);
             setImportOpen(true);
           }}
           onOpenAiSettings={() => {
@@ -712,10 +812,12 @@ export function App() {
         aiSettings={aiSettings}
         initialClipboardImage={clipboardSnip}
         initialSharedText={sharedText}
+        initialSharedFile={sharedFile}
         onClose={() => {
           setImportOpen(false);
           setClipboardSnip(null);
           setSharedText(null);
+          setSharedFile(null);
         }}
         onOpenSettings={() => {
           setSettingsTab("ai");
@@ -723,7 +825,7 @@ export function App() {
         }}
         onQueuedOffline={async () => {
           setQueuedBriefs(await offlineBriefQueue.list());
-          showToast("Brief queued offline — will extract when online");
+          showToast("Brief queued offline. Will extract when online.");
         }}
         onCommitted={async (ids) => {
           await reloadWorkspace();
@@ -751,11 +853,23 @@ export function App() {
         <FocusView
           task={activeFocus.task}
           session={activeFocus.session}
+          courseLabel={focusCourseLabel}
           upNextTitle={upNextTitle}
           onComplete={handleCompleteFocus}
+          onReschedule={handleRescheduleFocusSession}
           onClose={() => setActiveFocus(null)}
         />
       )}
+
+      <ReminderScheduler plans={lapangPlans} timetable={timetable} />
+
+      <CheckinSheet
+        plans={lapangPlans}
+        ready={workspaceReady}
+        onMarkSessionDone={(id) => handleUpdateSessionStatus(id, "done")}
+        onReshuffle={() => handleReshuffle()}
+        onToast={showToast}
+      />
 
       {toast && (
         <div

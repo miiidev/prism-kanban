@@ -31,6 +31,7 @@ interface ImportBriefModalProps {
   aiSettings: AiSettingsView | null;
   initialClipboardImage: string | null;
   initialSharedText?: string | null;
+  initialSharedFile?: { name: string; mimeType: string; base64: string } | null;
   onClose: () => void;
   onOpenSettings: () => void;
   onQueuedOffline?: () => void;
@@ -53,6 +54,7 @@ export function ImportBriefModal({
   aiSettings,
   initialClipboardImage,
   initialSharedText,
+  initialSharedFile,
   onClose,
   onOpenSettings,
   onQueuedOffline,
@@ -84,11 +86,14 @@ export function ImportBriefModal({
     if (initialClipboardImage) {
       setTab("clipboard");
       setClipboardBase64(initialClipboardImage);
+    } else if (initialSharedFile) {
+      setTab("file");
+      setWebFile(initialSharedFile);
     } else if (initialSharedText) {
       setTab("text");
       setRawText(initialSharedText);
     }
-  }, [open, initialClipboardImage, initialSharedText]);
+  }, [open, initialClipboardImage, initialSharedText, initialSharedFile]);
 
   useEffect(() => {
     if (!open) return;

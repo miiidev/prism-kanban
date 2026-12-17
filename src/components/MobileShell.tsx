@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { WeekdayIndex } from "../lib/lapang/dates";
 import type { PlanRecord, TimetableData } from "../lib/lapang/schedule/types";
+import { LEAD_MINUTE_OPTIONS, type ThemePref, updatePrefs, usePrefs } from "../lib/prefs";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
 import { usePwaInstall } from "../lib/web/usePwaInstall";
 import type {
@@ -31,6 +32,8 @@ import type {
   ThemeMode,
 } from "../types";
 import { CloudSyncPanel } from "./CloudSyncPanel";
+import { FocusToggles } from "./lapang/FocusToggles";
+import { OfflineBanner } from "./lapang/OfflineBanner";
 import { SlidingSegmented } from "./lapang/SlidingSegmented";
 import { ScheduleView } from "./ScheduleView";
 import { TimetableView } from "./TimetableView";
@@ -41,7 +44,9 @@ interface MobileShellProps {
   activeTab: MobileTab;
   onChangeTab: (tab: MobileTab) => void;
   theme: ThemeMode;
+  themePref: ThemePref;
   onToggleTheme: () => void;
+  onChangeThemePref: (next: ThemePref) => void;
   sync: CloudSyncState;
   plans: PlanRecord[];
   timetable: TimetableData;
@@ -84,7 +89,9 @@ export function MobileShell({
   activeTab,
   onChangeTab,
   theme,
+  themePref,
   onToggleTheme,
+  onChangeThemePref,
   sync,
   plans,
   timetable,
@@ -115,7 +122,34 @@ export function MobileShell({
   const [boardColIndex, setBoardColIndex] = useState(0);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [addingTask, setAddingTask] = useState(false);
+  const [reminderHint, setReminderHint] = useState<string | null>(null);
+  const prefs = usePrefs();
   const pwaInstall = usePwaInstall();
+
+  const handleToggleReminders = async () => {
+    setReminderHint(null);
+    const nextEnabled = !prefs.reminders.enabled;
+    if (!nextEnabled) {
+      updatePrefs({ reminders: { enabled: false } });
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setReminderHint("Notifications are not supported in this browser.");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setReminderHint("Notifications are blocked in your browser site settings.");
+      return;
+    }
+    if (Notification.permission === "default") {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setReminderHint("Permission not granted. Enable notifications to receive alerts.");
+        return;
+      }
+    }
+    updatePrefs({ reminders: { enabled: true } });
+  };
 
   const assignmentOptions = useMemo(() => collectAssignments(tree), [tree]);
 
@@ -204,6 +238,8 @@ export function MobileShell({
           </button>
         </div>
       </header>
+
+      <OfflineBanner queuedCount={queuedBriefs.length} />
 
       {/* Main Scrollable Content */}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -501,6 +537,173 @@ export function MobileShell({
               onWorkspaceImported={onWorkspaceImported}
               onToast={onToast}
             />
+
+            {/* Appearance (Light / Dark / System) */}
+            <div className="p-4 rounded-xl border border-line bg-surface space-y-2.5">
+              <div className="text-[13px] font-bold text-ink">Appearance</div>
+              <SlidingSegmented
+                value={themePref}
+                onChange={onChangeThemePref}
+                options={[
+                  { value: "light", label: "Light" },
+                  { value: "dark", label: "Dark" },
+                  { value: "system", label: "System" },
+                ]}
+              />
+            </div>
+
+            {/* Study & Gap Reminders */}
+            <div className="p-4 rounded-xl border border-line bg-surface space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-ink">Study reminders</div>
+                  <div className="text-[11px] text-ink-subtle">
+                    Alert before sessions while app is open
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.reminders.enabled}
+                  aria-label="Study reminders"
+                  onClick={() => void handleToggleReminders()}
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    prefs.reminders.enabled ? "bg-teal" : "bg-line-strong"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-surface transition-transform ${
+                      prefs.reminders.enabled ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {reminderHint && (
+                <p className="text-[11px] font-medium text-danger-ink">{reminderHint}</p>
+              )}
+
+              <div className="border-t border-line pt-3 flex items-center justify-between gap-3">
+                <span className="text-[12px] font-semibold text-ink">Lead time</span>
+                <div className="flex items-center gap-1.5">
+                  {LEAD_MINUTE_OPTIONS.map((m) => {
+                    const active = prefs.reminders.leadMinutes === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => updatePrefs({ reminders: { leadMinutes: m } })}
+                        className={`pressable min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold transition-colors ${
+                          active
+                            ? "bg-teal text-on-brand"
+                            : "bg-muted text-ink-secondary hover:text-ink"
+                        }`}
+                      >
+                        {m}m
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border-t border-line pt-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold text-ink">Free-gap nudges</div>
+                  <div className="text-[11px] text-ink-subtle">Alert when a 30m+ gap opens</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.reminders.gapAlerts}
+                  aria-label="Free-gap nudges"
+                  onClick={() =>
+                    updatePrefs({ reminders: { gapAlerts: !prefs.reminders.gapAlerts } })
+                  }
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    prefs.reminders.gapAlerts ? "bg-teal" : "bg-line-strong"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-surface transition-transform ${
+                      prefs.reminders.gapAlerts ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="border-t border-line pt-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold text-ink">Morning summary</div>
+                  <div className="text-[11px] text-ink-subtle">Daily 8:00 AM study count</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.reminders.morningPlan}
+                  aria-label="Morning summary"
+                  onClick={() =>
+                    updatePrefs({ reminders: { morningPlan: !prefs.reminders.morningPlan } })
+                  }
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                    prefs.reminders.morningPlan ? "bg-teal" : "bg-line-strong"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-surface transition-transform ${
+                      prefs.reminders.morningPlan ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="border-t border-line pt-3 flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-ink">Quiet hours</span>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-ink-secondary">
+                  <input
+                    type="time"
+                    aria-label="Quiet hours start"
+                    value={prefs.reminders.quietStart}
+                    onChange={(e) =>
+                      e.target.value &&
+                      updatePrefs({ reminders: { quietStart: e.target.value } })
+                    }
+                    className="px-2 py-1 rounded-lg border border-line bg-muted text-ink outline-none"
+                  />
+                  <span>-</span>
+                  <input
+                    type="time"
+                    aria-label="Quiet hours end"
+                    value={prefs.reminders.quietEnd}
+                    onChange={(e) =>
+                      e.target.value &&
+                      updatePrefs({ reminders: { quietEnd: e.target.value } })
+                    }
+                    className="px-2 py-1 rounded-lg border border-line bg-muted text-ink outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Focus Timer Defaults */}
+            <div className="p-4 rounded-xl border border-line bg-surface space-y-2.5">
+              <div>
+                <div className="text-[13px] font-bold text-ink">Focus timer defaults</div>
+                <div className="text-[11px] text-ink-subtle">
+                  Saved on this device for every focus block
+                </div>
+              </div>
+              <FocusToggles />
+            </div>
+
+            {/* Share Target Hint */}
+            <div className="p-3.5 rounded-xl border border-teal bg-teal-soft space-y-1">
+              <div className="text-[12px] font-bold text-teal-dark">
+                Share briefs from WhatsApp or Drive
+              </div>
+              <p className="text-[11px] text-ink leading-relaxed">
+                Use your phone's Share menu on any PDF or text brief to open it straight in Prism Kanban.
+              </p>
+            </div>
           </div>
         )}
       </main>

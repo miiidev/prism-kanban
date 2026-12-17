@@ -41,7 +41,20 @@
     "params": {
       "title": "title",
       "text": "text",
-      "url": "url"
+      "url": "url",
+      "files": [
+        {
+          "name": "brief",
+          "accept": [
+            ".pdf",
+            ".docx",
+            ".txt",
+            "application/pdf",
+            "text/plain",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          ]
+        }
+      ]
     }
   }
 }

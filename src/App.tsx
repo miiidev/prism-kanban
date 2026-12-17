@@ -1,0 +1,676 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, offlineBriefQueue, toggleWindowFullscreen } from "./api/client";
+import { BreadcrumbBar } from "./components/BreadcrumbBar";
+import { FocusView } from "./components/FocusView";
+import { FolderDrawer } from "./components/FolderDrawer";
+import { FolderGridView } from "./components/FolderGridView";
+import { ImportBriefModal } from "./components/ImportBriefModal";
+import { KanbanBoard } from "./components/KanbanBoard";
+import { MobileShell, type MobileTab } from "./components/MobileShell";
+import { ScheduleView } from "./components/ScheduleView";
+import { SettingsModal } from "./components/SettingsModal";
+import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
+import { TimetableView } from "./components/TimetableView";
+import {
+  DEFAULT_TIMETABLE,
+  lapangPlansToSessions,
+  parseTimetableJson,
+  prismToLapangPlans,
+} from "./lib/lapang/bridge";
+import { getNowTimeMY, getTodayMY } from "./lib/lapang/dates";
+import { reshuffleAllPlans } from "./lib/lapang/schedule/multiPlan";
+import type { PlanRecord, TimetableData } from "./lib/lapang/schedule/types";
+import { useCloudSync } from "./lib/sync/syncEngine";
+import type {
+  AiSettingsView,
+  AppMode,
+  BoardData,
+  FolderKind,
+  FolderNode,
+  Priority,
+  QueuedBriefItem,
+  ScheduledSession,
+  Task,
+  ThemeMode,
+  UpcomingDeadline,
+} from "./types";
+
+function findNodeAndPath(
+  nodes: FolderNode[],
+  targetId: string,
+  trail: FolderNode[] = []
+): { node: FolderNode; path: FolderNode[] } | null {
+  for (const n of nodes) {
+    const nextTrail = [...trail, n];
+    if (n.id === targetId) return { node: n, path: nextTrail };
+    const found = findNodeAndPath(n.children, targetId, nextTrail);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function App() {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
+  );
+
+  const [mode, setMode] = useState<AppMode>(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches
+      ? "schedule"
+      : "boards"
+  );
+  const [mobileTab, setMobileTab] = useState<MobileTab>("today");
+
+  const [tree, setTree] = useState<FolderNode[]>([]);
+  const [deadlines, setDeadlines] = useState<UpcomingDeadline[]>([]);
+  const [allTasks, setAllTasks] = useState<Task[]>([]);
+  const [timetable, setTimetable] = useState<TimetableData>(DEFAULT_TIMETABLE);
+  const [sessions, setSessions] = useState<ScheduledSession[]>([]);
+
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [isRollup, setIsRollup] = useState(false);
+  const [board, setBoard] = useState<BoardData | null>(null);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [clipboardSnip, setClipboardSnip] = useState<string | null>(null);
+  const [sharedText, setSharedText] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"ai" | "sync">("ai");
+  const [activeFocus, setActiveFocus] = useState<{
+    task: Task;
+    session?: ScheduledSession;
+  } | null>(null);
+
+  const [queuedBriefs, setQueuedBriefs] = useState<QueuedBriefItem[]>([]);
+  const [aiSettings, setAiSettings] = useState<AiSettingsView | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches
+      ? "light"
+      : "dark"
+  );
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const listener = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, []);
+
+  const refreshScheduleData = useCallback(async () => {
+    const [tasksList, ttRec, sessList] = await Promise.all([
+      api.getAllTasksForScheduling(),
+      api.getTimetable(),
+      api.getScheduledSessions(),
+    ]);
+    setAllTasks(tasksList);
+    setTimetable(parseTimetableJson(ttRec?.data_json));
+    setSessions(sessList);
+    return { tasksList, tt: parseTimetableJson(ttRec?.data_json), sessList };
+  }, []);
+
+  const refreshTree = useCallback(async () => {
+    const [t, dl] = await Promise.all([api.getFolderTree(), api.getUpcomingDeadlines()]);
+    setTree(t);
+    setDeadlines(dl);
+    return t;
+  }, []);
+
+  const refreshBoard = useCallback(async (folderId: string, rollup: boolean) => {
+    const data = await api.getBoardData(folderId, rollup);
+    setBoard(data);
+  }, []);
+
+  const reloadWorkspace = useCallback(async () => {
+    const t = await refreshTree();
+    await refreshScheduleData();
+    if (activeFolderId) {
+      const info = findNodeAndPath(t, activeFolderId);
+      if (info && (info.node.kind === "assignment" || isRollup)) {
+        await refreshBoard(info.node.id, info.node.kind !== "assignment" && isRollup);
+      }
+    }
+  }, [activeFolderId, isRollup, refreshBoard, refreshScheduleData, refreshTree]);
+
+  const sync = useCloudSync(reloadWorkspace);
+
+  // Initial load + PWA share_target check
+  useEffect(() => {
+    (async () => {
+      try {
+        const [t, settings, savedTheme, sched, queue] = await Promise.all([
+          refreshTree(),
+          api.getAiSettings(),
+          api.getSavedTheme(),
+          refreshScheduleData(),
+          offlineBriefQueue.list(),
+        ]);
+        setAiSettings(settings);
+        setQueuedBriefs(queue);
+
+        const initialTheme: ThemeMode =
+          savedTheme ??
+          (window.matchMedia("(max-width: 767px)").matches ? "light" : "dark");
+        setTheme(initialTheme);
+        document.documentElement.dataset.theme = initialTheme;
+
+        const firstAssign = t[0]?.children[0]?.children[0];
+        if (firstAssign) {
+          setActiveFolderId(firstAssign.id);
+        }
+
+        // If no sessions scheduled yet, run deterministic initial schedule
+        if (sched.sessList.length === 0 && sched.tasksList.length > 0) {
+          const initPlans = prismToLapangPlans(t, sched.tasksList, []);
+          const res = reshuffleAllPlans({
+            plans: initPlans,
+            timetable: sched.tt,
+            today: getTodayMY(),
+            now: getNowTimeMY(),
+          });
+          const nextSessions = lapangPlansToSessions(res.plans);
+          if (nextSessions.length > 0) {
+            const saved = await api.replaceScheduledSessions(nextSessions);
+            setSessions(saved);
+          }
+        }
+
+        // Check PWA share_target handoff (?shared=1)
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("shared") === "1" && "caches" in window) {
+          const cache = await caches.open("prism-share-v1");
+          const resp = await cache.match("/__shared_brief__");
+          if (resp) {
+            const text = await resp.text();
+            await cache.delete("/__shared_brief__");
+            if (text.trim()) {
+              setSharedText(text);
+              setImportOpen(true);
+            }
+          }
+          window.history.replaceState({}, "", window.location.pathname);
+        }
+      } catch (e) {
+        showToast(String(e));
+      }
+    })();
+  }, [refreshScheduleData, refreshTree, showToast]);
+
+  // Listen for online event to prompt offline brief queue processing
+  useEffect(() => {
+    const onOnline = async () => {
+      const q = await offlineBriefQueue.list();
+      setQueuedBriefs(q);
+      if (q.length > 0) {
+        showToast(`Back online — ${q.length} queued brief(s) ready in Sync`);
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [showToast]);
+
+  const activeInfo = useMemo(
+    () => (activeFolderId ? findNodeAndPath(tree, activeFolderId) : null),
+    [tree, activeFolderId]
+  );
+
+  useEffect(() => {
+    if (!activeInfo) {
+      setBoard(null);
+      return;
+    }
+    const shouldLoadBoard = activeInfo.node.kind === "assignment" || isRollup;
+    if (shouldLoadBoard) {
+      refreshBoard(activeInfo.node.id, activeInfo.node.kind !== "assignment" && isRollup);
+    } else {
+      setBoard(null);
+    }
+  }, [activeInfo, isRollup, refreshBoard]);
+
+  const lapangPlans = useMemo(
+    () => prismToLapangPlans(tree, allTasks, sessions),
+    [tree, allTasks, sessions]
+  );
+
+  const handleSelectFolder = useCallback((folderId: string | null) => {
+    setActiveFolderId(folderId);
+    setIsRollup(false);
+    setSelectedTask(null);
+  }, []);
+
+  // Global Hotkeys: B (drawer), F11 (fullscreen), Ctrl+V (native clipboard snip)
+  useEffect(() => {
+    const onKeyDown = async (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "F11") {
+        e.preventDefault();
+        try {
+          const next = await toggleWindowFullscreen();
+          setIsFullscreen(next);
+        } catch (err) {
+          showToast(String(err));
+        }
+        return;
+      }
+
+      if (!inInput && (e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setDrawerOpen((v) => !v);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !inInput) {
+        try {
+          const b64 = await api.readClipboardImage();
+          if (b64) {
+            e.preventDefault();
+            setClipboardSnip(b64);
+            setImportOpen(true);
+          }
+        } catch {
+          // Ignore if clipboard isn't an image
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showToast]);
+
+  const handleToggleTheme = async () => {
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    await api.saveTheme(next);
+  };
+
+  const reloadAll = useCallback(async () => {
+    await reloadWorkspace();
+    await sync.pushNow();
+  }, [reloadWorkspace, sync]);
+
+  const handleReshuffle = useCallback(
+    async (overrideTimetable?: TimetableData) => {
+      const tt = overrideTimetable ?? timetable;
+      const [latestTree, latestTasks, latestSess] = await Promise.all([
+        api.getFolderTree(),
+        api.getAllTasksForScheduling(),
+        api.getScheduledSessions(),
+      ]);
+      const plans = prismToLapangPlans(latestTree, latestTasks, latestSess);
+      const res = reshuffleAllPlans({
+        plans,
+        timetable: tt,
+        today: getTodayMY(),
+        now: getNowTimeMY(),
+      });
+      const nextSessions = lapangPlansToSessions(res.plans);
+      const saved = await api.replaceScheduledSessions(nextSessions);
+      setSessions(saved);
+      await sync.pushNow();
+    },
+    [sync, timetable]
+  );
+
+  const handleSaveTimetable = async (next: TimetableData) => {
+    setTimetable(next);
+    await api.saveTimetable(JSON.stringify(next));
+    await handleReshuffle(next);
+  };
+
+  const handleApplyPlansSessions = async (updatedPlans: PlanRecord[]) => {
+    const nextSessions = lapangPlansToSessions(updatedPlans);
+    const saved = await api.replaceScheduledSessions(nextSessions);
+    setSessions(saved);
+    await sync.pushNow();
+  };
+
+  const handleUpdateSessionStatus = async (
+    sessionId: string,
+    status: "done" | "planned" | "missed"
+  ) => {
+    await api.updateSessionStatus(sessionId, status);
+    await refreshScheduleData();
+    await sync.pushNow();
+  };
+
+  const handleMoveTask = async (taskId: string, targetColId: string, newOrder: number) => {
+    await api.moveTask(taskId, targetColId, newOrder);
+    await reloadAll();
+  };
+
+  const handleToggleDone = async (task: Task) => {
+    if (!board) return;
+    const doneCol = board.columns.find((c) => c.name.toLowerCase() === "done");
+    const todoCol = board.columns.find((c) => c.name.toLowerCase() === "to do") ?? board.columns[0];
+    if (!doneCol || !todoCol) return;
+    const targetCol = task.column_id === doneCol.id ? todoCol : doneCol;
+    await api.moveTask(task.id, targetCol.id, 0);
+    await reloadAll();
+  };
+
+  const handleCyclePriority = async (task: Task) => {
+    const next: Priority =
+      task.priority === "Low" ? "Medium" : task.priority === "Medium" ? "High" : "Low";
+    await api.updateTask({ id: task.id, priority: next });
+    await reloadAll();
+  };
+
+  const handleCompleteFocus = async (task: Task, session?: ScheduledSession) => {
+    if (session) {
+      await api.updateSessionStatus(session.id, "done");
+    }
+    const taskBoard = await api.getBoardData(task.folder_id, false);
+    const doneCol = taskBoard.columns.find((c) => c.name.toLowerCase() === "done");
+    if (doneCol && task.column_id !== doneCol.id) {
+      await api.moveTask(task.id, doneCol.id, 0);
+    }
+    setActiveFocus(null);
+    await reloadWorkspace();
+    await handleReshuffle();
+    showToast(`Completed "${task.title}"`);
+  };
+
+  const handleProcessOfflineQueue = async () => {
+    if (!navigator.onLine) {
+      showToast("Still offline — connect to internet first");
+      return;
+    }
+    const items = await offlineBriefQueue.list();
+    if (items.length === 0) return;
+    let processed = 0;
+    for (const item of items) {
+      try {
+        const drafts = await api.extractBrief({
+          sourceType: item.sourceType,
+          payload: item.payload,
+          mimeType: item.mimeType,
+          fileName: item.fileName,
+          activeFolderId: item.activeFolderId,
+          recordingDate: item.recordingDate,
+        });
+        if (drafts.length > 0) {
+          await api.commitExtractedBrief(drafts);
+          processed += 1;
+        }
+        await offlineBriefQueue.remove(item.id);
+      } catch (e) {
+        showToast(String(e));
+        break;
+      }
+    }
+    setQueuedBriefs(await offlineBriefQueue.list());
+    if (processed > 0) {
+      await reloadWorkspace();
+      await handleReshuffle();
+      showToast(`Processed ${processed} queued brief(s)`);
+    }
+  };
+
+  const upNextTitle = useMemo(() => {
+    const today = getTodayMY();
+    const now = getNowTimeMY();
+    const nextSess = sessions.find(
+      (s) => s.status !== "done" && (s.date > today || (s.date === today && s.end_time > now))
+    );
+    if (!nextSess) return null;
+    return allTasks.find((t) => t.id === nextSess.task_id)?.title ?? null;
+  }, [allTasks, sessions]);
+
+  return (
+    <>
+      {isMobile ? (
+        <MobileShell
+          activeTab={mobileTab}
+          onChangeTab={setMobileTab}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          sync={sync}
+          plans={lapangPlans}
+          timetable={timetable}
+          tasks={allTasks}
+          tree={tree}
+          board={board}
+          activeFolderId={activeFolderId}
+          queuedBriefs={queuedBriefs}
+          onSelectFolder={handleSelectFolder}
+          onReshuffle={() => handleReshuffle()}
+          onUpdateSessionStatus={handleUpdateSessionStatus}
+          onApplyPlansSessions={handleApplyPlansSessions}
+          onSaveTimetable={handleSaveTimetable}
+          onStartFocus={(task, session) => setActiveFocus({ task, session })}
+          onOpenImport={() => {
+            setClipboardSnip(null);
+            setSharedText(null);
+            setImportOpen(true);
+          }}
+          onOpenAiSettings={() => {
+            setSettingsTab("ai");
+            setSettingsOpen(true);
+          }}
+          onSelectTask={setSelectedTask}
+          onMoveTask={handleMoveTask}
+          onToggleDone={handleToggleDone}
+          onProcessOfflineQueue={handleProcessOfflineQueue}
+          onWorkspaceImported={reloadWorkspace}
+          onToast={showToast}
+        />
+      ) : (
+        <div
+          className="h-screen w-screen flex flex-col overflow-hidden"
+          style={{ backgroundColor: "var(--color-bg-canvas)" }}
+        >
+          <BreadcrumbBar
+            mode={mode}
+            syncStatus={sync.status}
+            breadcrumbs={activeInfo?.path ?? []}
+            activeFolder={activeInfo?.node ?? null}
+            isRollup={isRollup}
+            isFullscreen={isFullscreen}
+            theme={theme}
+            onChangeMode={setMode}
+            onOpenSync={() => {
+              setSettingsTab("sync");
+              setSettingsOpen(true);
+            }}
+            onToggleDrawer={() => setDrawerOpen((v) => !v)}
+            onSelectFolder={(id) => {
+              setMode("boards");
+              handleSelectFolder(id);
+            }}
+            onToggleRollup={() => setIsRollup((v) => !v)}
+            onOpenImport={() => {
+              setClipboardSnip(null);
+              setSharedText(null);
+              setImportOpen(true);
+            }}
+            onToggleTheme={handleToggleTheme}
+            onOpenSettings={() => {
+              setSettingsTab("ai");
+              setSettingsOpen(true);
+            }}
+            onToggleFullscreen={async () => {
+              const next = await toggleWindowFullscreen();
+              setIsFullscreen(next);
+            }}
+          />
+
+          {/* Desktop Main Content */}
+          {mode === "schedule" ? (
+            <ScheduleView
+              plans={lapangPlans}
+              timetable={timetable}
+              tasks={allTasks}
+              onReshuffle={() => handleReshuffle()}
+              onUpdateSessionStatus={handleUpdateSessionStatus}
+              onApplyPlansSessions={handleApplyPlansSessions}
+              onStartFocus={(task, session) => setActiveFocus({ task, session })}
+              onToast={showToast}
+            />
+          ) : mode === "timetable" ? (
+            <TimetableView
+              timetable={timetable}
+              onSaveTimetable={handleSaveTimetable}
+              onToast={showToast}
+            />
+          ) : board ? (
+            <KanbanBoard
+              board={board}
+              onMoveTask={handleMoveTask}
+              onCreateTask={async (folderId, columnId, title) => {
+                await api.createTask({ folderId, columnId, title });
+                await reloadAll();
+              }}
+              onToggleDone={handleToggleDone}
+              onCyclePriority={handleCyclePriority}
+              onRenameTask={async (task, newTitle) => {
+                await api.updateTask({ id: task.id, title: newTitle });
+                await reloadAll();
+              }}
+              onSelectTask={setSelectedTask}
+              onStartFocus={(task) => setActiveFocus({ task })}
+              onCreateColumn={async (folderId, name) => {
+                await api.createColumn(folderId, name);
+                await reloadAll();
+              }}
+              onDeleteColumn={async (colId) => {
+                await api.deleteColumn(colId);
+                await reloadAll();
+              }}
+            />
+          ) : (
+            <FolderGridView
+              activeFolder={activeInfo?.node ?? null}
+              items={activeInfo ? activeInfo.node.children : tree}
+              deadlines={deadlines}
+              onSelectFolder={(id) => handleSelectFolder(id)}
+              onCreateFolder={async (parentId, name, kind: FolderKind) => {
+                await api.createFolder({ parentId, name, kind });
+                await reloadAll();
+              }}
+              onOpenRollup={activeInfo ? () => setIsRollup(true) : undefined}
+            />
+          )}
+
+          <FolderDrawer
+            open={drawerOpen}
+            tree={tree}
+            activeFolderId={activeFolderId}
+            onClose={() => setDrawerOpen(false)}
+            onSelectFolder={(id) => {
+              setMode("boards");
+              handleSelectFolder(id);
+            }}
+            onCreateFolder={async (parentId, name, kind) => {
+              await api.createFolder({ parentId, name, kind });
+              await reloadAll();
+            }}
+            onDeleteFolder={async (id) => {
+              await api.deleteFolder(id);
+              if (activeFolderId === id) setActiveFolderId(null);
+              await reloadAll();
+            }}
+          />
+        </div>
+      )}
+
+      {/* Shared Overlays */}
+      <TaskDetailDrawer
+        task={selectedTask}
+        columns={board?.columns ?? []}
+        assignmentName={board?.folder.name ?? ""}
+        onClose={() => setSelectedTask(null)}
+        onSave={async (params) => {
+          await api.updateTask(params);
+          await reloadAll();
+        }}
+        onDelete={async (id) => {
+          await api.deleteTask(id);
+          await reloadAll();
+        }}
+        onStartFocus={(task) => setActiveFocus({ task })}
+      />
+
+      <ImportBriefModal
+        open={importOpen}
+        activeFolder={activeInfo?.node ?? null}
+        aiSettings={aiSettings}
+        initialClipboardImage={clipboardSnip}
+        initialSharedText={sharedText}
+        onClose={() => {
+          setImportOpen(false);
+          setClipboardSnip(null);
+          setSharedText(null);
+        }}
+        onOpenSettings={() => {
+          setSettingsTab("ai");
+          setSettingsOpen(true);
+        }}
+        onQueuedOffline={async () => {
+          setQueuedBriefs(await offlineBriefQueue.list());
+          showToast("Brief queued offline — will extract when online");
+        }}
+        onCommitted={async (ids) => {
+          await reloadWorkspace();
+          await handleReshuffle();
+          if (ids[0]) {
+            setActiveFolderId(ids[0]);
+            setIsRollup(false);
+          }
+          showToast(`Imported ${ids.length} assignment${ids.length === 1 ? "" : "s"}`);
+        }}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        initialSettings={aiSettings}
+        sync={sync}
+        onWorkspaceImported={reloadWorkspace}
+        onToast={showToast}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={(updated) => setAiSettings(updated)}
+      />
+
+      {activeFocus && (
+        <FocusView
+          task={activeFocus.task}
+          session={activeFocus.session}
+          upNextTitle={upNextTitle}
+          onComplete={handleCompleteFocus}
+          onClose={() => setActiveFocus(null)}
+        />
+      )}
+
+      {toast && (
+        <div
+          className="fixed bottom-20 md:bottom-4 right-4 z-50 px-3.5 py-2 rounded-lg border text-xs font-medium shadow-overlay"
+          style={{
+            backgroundColor: "var(--color-bg-elevated)",
+            borderColor: "var(--color-border-default)",
+            color: "var(--color-text-primary)",
+          }}
+        >
+          {toast}
+        </div>
+      )}
+    </>
+  );
+}
+
+export default App;

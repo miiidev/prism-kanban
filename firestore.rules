@@ -1,0 +1,16 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Owner-scoped Prism Kanban workspace & sync documents.
+    // BYOK AI API keys are strictly device-only and must never be written to Firestore.
+    match /users/{userId}/prism/{docId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && !('apiKey' in request.resource.data)
+        && !('api_key' in request.resource.data);
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}

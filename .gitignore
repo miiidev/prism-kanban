@@ -1,0 +1,10 @@
+node_modules/
+dist/
+src-tauri/target/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example

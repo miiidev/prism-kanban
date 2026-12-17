@@ -67,6 +67,7 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
   const [busy, setBusy] = useState(false);
   const [checkingRedirect, setCheckingRedirect] = useState(true);
   const [done, setDone] = useState(false);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const persistPending = useCallback(() => {
@@ -99,7 +100,10 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
             cred?.idToken ?? null,
             cred?.accessToken ?? null
           );
-          if (active) setDone(true);
+          if (active) {
+            setSignedInEmail(result.user.email ?? null);
+            setDone(true);
+          }
         } else if (fromRedirect) {
           try {
             window.sessionStorage.removeItem(DESKTOP_AUTH_STORAGE_KEY);
@@ -145,24 +149,16 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
       }
 
       persistPending();
-      try {
-        const result = await signInWithPopup(auth, new GoogleAuthProvider());
-        const cred = GoogleAuthProvider.credentialFromResult(result);
-        await deliverTokensToDesktop(
-          port,
-          state,
-          cred?.idToken ?? null,
-          cred?.accessToken ?? null
-        );
-        setDone(true);
-      } catch (err) {
-        const code = (err as { code?: string } | null)?.code ?? "";
-        if (code === "auth/popup-blocked") {
-          await signInWithRedirect(auth, new GoogleAuthProvider());
-          return;
-        }
-        throw err;
-      }
+      const result = await signInWithPopup(auth, new GoogleAuthProvider());
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      await deliverTokensToDesktop(
+        port,
+        state,
+        cred?.idToken ?? null,
+        cred?.accessToken ?? null
+      );
+      setSignedInEmail(result.user.email ?? null);
+      setDone(true);
     } catch (err) {
       setError(formatFirebaseAuthError(err));
     } finally {
@@ -197,7 +193,7 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
           <div className="p-4 rounded-xl border border-teal bg-teal-soft space-y-2">
             <div className="flex items-center gap-2 text-[14px] font-bold text-teal-dark">
               <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>Signed in!</span>
+              <span>{signedInEmail ? `Signed in as ${signedInEmail}!` : "Signed in!"}</span>
             </div>
             <p className="text-[13px] text-ink leading-relaxed">
               You can close this browser tab and return to Prism Kanban Desktop.
@@ -266,7 +262,7 @@ export function DesktopAuthBridge({ port, state, fromRedirect = false }: Desktop
                 onClick={() => void handleGoogleRedirect()}
                 className="w-full min-h-[36px] text-[12px] font-semibold text-ink-secondary hover:text-ink hover:underline disabled:opacity-50"
               >
-                Popup blocked? Use full-page redirect
+                Try full-page redirect instead
               </button>
             </div>
           </>

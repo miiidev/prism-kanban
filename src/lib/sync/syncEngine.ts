@@ -8,7 +8,6 @@ import {
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
@@ -53,7 +52,7 @@ export function formatFirebaseAuthError(err: unknown): string {
     case "auth/popup-closed-by-user":
       return "Google sign-in was cancelled.";
     case "auth/popup-blocked":
-      return "Your browser blocked the Google sign-in popup. Allow popups for this site and try again.";
+      return "Your browser blocked the Google sign-in popup. Allow popups for this site in your browser address bar, then click Continue with Google again.";
     default:
       return err instanceof Error ? err.message : String(err);
   }
@@ -209,13 +208,17 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
   const signInEmail = useCallback(async (email: string, password: string) => {
     const auth = getFirebaseAuth();
     if (!auth) throw new Error("Firebase is not configured in .env");
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+    const res = await signInWithEmailAndPassword(auth, email.trim(), password);
+    setUser(res.user);
+    setAuthLoading(false);
   }, []);
 
   const signUpEmail = useCallback(async (email: string, password: string) => {
     const auth = getFirebaseAuth();
     if (!auth) throw new Error("Firebase is not configured in .env");
-    await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const res = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    setUser(res.user);
+    setAuthLoading(false);
   }, []);
 
   const signInGoogle = useCallback(async () => {
@@ -235,20 +238,15 @@ export function useCloudSync(onRemoteMerged: () => Promise<void>): CloudSyncStat
         tokens.id_token ?? null,
         tokens.access_token ?? null
       );
-      await signInWithCredential(auth, credential);
+      const res = await signInWithCredential(auth, credential);
+      setUser(res.user);
+      setAuthLoading(false);
       return;
     }
 
-    try {
-      await signInWithPopup(auth, new GoogleAuthProvider());
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code ?? "";
-      if (code === "auth/popup-blocked") {
-        await signInWithRedirect(auth, new GoogleAuthProvider());
-        return;
-      }
-      throw err;
-    }
+    const res = await signInWithPopup(auth, new GoogleAuthProvider());
+    setUser(res.user);
+    setAuthLoading(false);
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {

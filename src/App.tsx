@@ -572,8 +572,18 @@ export function App() {
 
   if (!isTauri() && typeof window !== "undefined") {
     const bridgeParams = new URLSearchParams(window.location.search);
-    const portRaw = bridgeParams.get("desktopAuthPort");
-    const bridgeState = bridgeParams.get("state");
+    const combined = bridgeParams.get("desktopAuth");
+    let portRaw: string | null = bridgeParams.get("desktopAuthPort");
+    let bridgeState: string | null = bridgeParams.get("state");
+
+    if (combined) {
+      const dotIdx = combined.indexOf(".");
+      if (dotIdx > 0) {
+        portRaw = combined.slice(0, dotIdx);
+        bridgeState = combined.slice(dotIdx + 1);
+      }
+    }
+
     const bridgePort = portRaw ? Number(portRaw) : NaN;
     if (
       Number.isInteger(bridgePort) &&

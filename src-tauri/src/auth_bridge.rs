@@ -20,11 +20,8 @@ struct JsonCallbackBody {
 fn open_system_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(CREATE_NO_WINDOW)
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
             .spawn()
             .map_err(|e| format!("Failed to open browser: {e}"))?;
         return Ok(());
@@ -160,6 +157,11 @@ async fn write_http_response(
     let _ = stream.flush().await;
 }
 
+pub fn build_bridge_url(bridge_base_url: &str, port: u16, nonce: &str) -> String {
+    let clean_base = bridge_base_url.trim_end_matches('/');
+    format!("{clean_base}/?desktopAuth={port}.{nonce}")
+}
+
 pub async fn start_google_auth(bridge_base_url: String) -> Result<DesktopGoogleTokens, String> {
     let nonce = uuid::Uuid::new_v4().to_string();
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -170,8 +172,7 @@ pub async fn start_google_auth(bridge_base_url: String) -> Result<DesktopGoogleT
         .map_err(|e| format!("Could not read local auth port: {e}"))?
         .port();
 
-    let clean_base = bridge_base_url.trim_end_matches('/');
-    let auth_url = format!("{clean_base}/?desktopAuthPort={port}&state={nonce}");
+    let auth_url = build_bridge_url(&bridge_base_url, port, &nonce);
     open_system_browser(&auth_url)?;
 
     let wait_future = async {
@@ -307,7 +308,14 @@ pub async fn start_google_auth(bridge_base_url: String) -> Result<DesktopGoogleT
 
 #[cfg(test)]
 mod tests {
-    use super::parse_callback_payload;
+    use super::{build_bridge_url, parse_callback_payload};
+
+    #[test]
+    fn builds_shell_safe_bridge_url() {
+        let url = build_bridge_url("https://lapang-mauve.vercel.app/", 54321, "abc-123");
+        assert_eq!(url, "https://lapang-mauve.vercel.app/?desktopAuth=54321.abc-123");
+        assert!(!url.contains('&'));
+    }
 
     #[test]
     fn parses_json_callback_payload() {

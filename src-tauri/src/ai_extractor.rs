@@ -585,14 +585,16 @@ async fn extract_via_openai_compat(
         req = req.header(AUTHORIZATION, format!("Bearer {key}"));
     }
 
-    let body = json!({
+    let mut body = json!({
         "model": creds.model_id,
         "temperature": 0.2,
-        "response_format": { "type": "json_object" },
         "messages": [
             { "role": "user", "content": user_content }
         ]
     });
+    if creds.provider != "custom" {
+        body["response_format"] = json!({ "type": "json_object" });
+    }
 
     let res = req.json(&body).send().await.map_err(|e| format!("Request failed: {e}"))?;
     let status = res.status();
@@ -772,5 +774,163 @@ pub async fn test_connection(creds: &ActiveCredentials) -> ConnectionTestResult 
             message: format!("Connection failed: {e}"),
             capabilities: caps,
         },
+    }
+}
+
+pub async fn extract_timetable_image(
+    creds: &ActiveCredentials,
+    base64_data: &str,
+    mime_type: &str,
+) -> Result<String, String> {
+    if creds.provider != "custom" && creds.api_key.as_deref().unwrap_or("").is_empty() {
+        return Err(format!(
+            "No API key configured for {}. Open Settings to add your key.",
+            creds.provider
+        ));
+    }
+
+    let clean_b64 = base64_data
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(base64_data)
+        .trim();
+    let mime = if mime_type.trim().is_empty() {
+        "image/png"
+    } else {
+        mime_type.trim()
+    };
+
+    let prompt = "Extract all weekly university classes from this timetable screenshot.\n\
+                  Return ONLY valid JSON:\n\
+                  {\n\
+                    \"classes\": [\n\
+                      { \"name\": \"CSC302 Software Engineering\", \"day\": 0, \"start\": \"09:00\", \"end\": \"11:00\", \"venue\": \"DK2\" }\n\
+                    ]\n\
+                  }\n\
+                  Where \"day\" is 0=Monday .. 6=Sunday, and start/end are 24-hour \"HH:MM\".";
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    match creds.provider.as_str() {
+        "gemini" => {
+            let api_key = creds.api_key.as_deref().unwrap_or("");
+            let base = creds
+                .base_url
+                .as_deref()
+                .unwrap_or("https://generativelanguage.googleapis.com")
+                .trim_end_matches('/');
+            let url = format!(
+                "{base}/v1beta/models/{}:generateContent?key={api_key}",
+                creds.model_id
+            );
+            let body = json!({
+                "contents": [{
+                    "parts": [
+                        { "text": prompt },
+                        { "inline_data": { "mime_type": mime, "data": clean_b64 } }
+                    ]
+                }],
+                "generationConfig": { "responseMimeType": "application/json" }
+            });
+            let res = client
+                .post(&url)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Gemini request failed: {e}"))?;
+            let status = res.status();
+            let val: Value = res.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format!("Gemini error ({status}): {val}"));
+            }
+            val["candidates"][0]["content"]["parts"][0]["text"]
+                .as_str()
+                .map(|s| s.to_string())
+                .ok_or_else(|| format!("Unexpected Gemini response: {val}"))
+        }
+        "anthropic" => {
+            let api_key = creds.api_key.as_deref().unwrap_or("");
+            let base = creds
+                .base_url
+                .as_deref()
+                .unwrap_or("https://api.anthropic.com")
+                .trim_end_matches('/');
+            let res = client
+                .post(format!("{base}/v1/messages"))
+                .header("x-api-key", api_key)
+                .header("anthropic-version", "2023-06-01")
+                .header(CONTENT_TYPE, "application/json")
+                .json(&json!({
+                    "model": creds.model_id,
+                    "max_tokens": 4096,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            { "type": "image", "source": { "type": "base64", "media_type": mime, "data": clean_b64 } },
+                            { "type": "text", "text": prompt }
+                        ]
+                    }]
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("Anthropic request failed: {e}"))?;
+            let status = res.status();
+            let val: Value = res.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format!("Anthropic API error ({status}): {val}"));
+            }
+            val["content"][0]["text"]
+                .as_str()
+                .map(|s| s.to_string())
+                .ok_or_else(|| format!("Unexpected Anthropic response: {val}"))
+        }
+        _ => {
+            let base = creds
+                .base_url
+                .as_deref()
+                .unwrap_or_else(|| {
+                    if creds.provider == "custom" {
+                        "http://localhost:11434/v1"
+                    } else {
+                        "https://api.openai.com/v1"
+                    }
+                })
+                .trim_end_matches('/');
+            let mut req = client.post(format!("{base}/chat/completions"));
+            if let Some(key) = creds.api_key.as_deref().filter(|s| !s.is_empty()) {
+                req = req.header(AUTHORIZATION, format!("Bearer {key}"));
+            }
+            let mut body = json!({
+                "model": creds.model_id,
+                "temperature": 0.2,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": prompt },
+                        { "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{clean_b64}") } }
+                    ]
+                }]
+            });
+            if creds.provider != "custom" {
+                body["response_format"] = json!({ "type": "json_object" });
+            }
+            let res = req
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Provider request failed: {e}"))?;
+            let status = res.status();
+            let val: Value = res.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format!("Provider error ({status}): {val}"));
+            }
+            val["choices"][0]["message"]["content"]
+                .as_str()
+                .map(|s| s.to_string())
+                .ok_or_else(|| format!("Unexpected chat/completions response: {val}"))
+        }
     }
 }

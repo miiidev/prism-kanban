@@ -24,6 +24,7 @@ import {
   deleteBrowserApiKey,
   extractTimetableImageWithByok,
   getBrowserAiSettings,
+  parseTimetableAiJson,
   runBrowserExtraction,
   saveBrowserAiSettings,
   testBrowserAiConnection,
@@ -226,6 +227,13 @@ export const api = {
     base64: string,
     mimeType: string
   ): Promise<ParsedTimetableClass[]> => {
+    if (isTauri()) {
+      const raw = await tauriInvoke<string>("extract_timetable_image", {
+        base64Data: base64,
+        mimeType,
+      });
+      return parseTimetableAiJson(raw);
+    }
     return extractTimetableImageWithByok(base64, mimeType);
   },
 

@@ -409,6 +409,34 @@ export async function runBrowserExtraction(params: {
   }));
 }
 
+export function parseTimetableAiJson(raw: string): ParsedTimetableClass[] {
+  const cleaned = cleanJsonText(raw);
+  let parsed: {
+    classes?: Array<{ name: string; day: number; start: string; end: string; venue?: string }>;
+  };
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const firstBrace = raw.indexOf("{");
+    const lastBrace = raw.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1));
+    } else {
+      throw new Error("AI did not return valid timetable JSON.");
+    }
+  }
+  return (parsed.classes ?? []).map((c, idx) => ({
+    id: `ai_cls_${idx + 1}`,
+    name: c.name,
+    day: Math.max(0, Math.min(6, Number(c.day) || 0)) as ParsedTimetableClass["day"],
+    start: c.start,
+    end: c.end,
+    venue: c.venue,
+    color: pickCourseColor(c.name),
+    confidence: "high",
+  }));
+}
+
 export async function extractTimetableImageWithByok(
   base64Data: string,
   mimeType: string
@@ -422,17 +450,5 @@ Return ONLY valid JSON:
 }
 Where "day" is 0=Monday .. 6=Sunday, and start/end are 24-hour "HH:MM".`;
   const raw = await callByokTextOrMedia({ prompt, base64Data, mimeType });
-  const parsed = JSON.parse(cleanJsonText(raw)) as {
-    classes?: Array<{ name: string; day: number; start: string; end: string; venue?: string }>;
-  };
-  return (parsed.classes ?? []).map((c, idx) => ({
-    id: `ai_cls_${idx + 1}`,
-    name: c.name,
-    day: Math.max(0, Math.min(6, Number(c.day) || 0)) as ParsedTimetableClass["day"],
-    start: c.start,
-    end: c.end,
-    venue: c.venue,
-    color: pickCourseColor(c.name),
-    confidence: "high",
-  }));
+  return parseTimetableAiJson(raw);
 }

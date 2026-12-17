@@ -179,6 +179,19 @@ async fn extract_brief(
 }
 
 #[tauri::command]
+async fn extract_timetable_image(
+    state: State<'_, AppState>,
+    base64_data: String,
+    mime_type: String,
+) -> Result<String, String> {
+    let creds = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        settings::load_active_credentials(&conn)?
+    };
+    ai_extractor::extract_timetable_image(&creds, &base64_data, &mime_type).await
+}
+
+#[tauri::command]
 fn commit_extracted_brief(
     state: State<AppState>,
     drafts: Vec<ExtractionDraft>,
@@ -326,6 +339,7 @@ pub fn run() {
             delete_task,
             read_clipboard_image,
             extract_brief,
+            extract_timetable_image,
             commit_extracted_brief,
             get_ai_settings,
             save_ai_settings,

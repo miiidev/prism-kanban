@@ -118,6 +118,16 @@ export interface BoardData {
   child_topics: TopicProgress[];
 }
 
+export interface AiKeyProfile {
+  id: string;
+  label: string;
+  provider: AiProvider;
+  model_id: string;
+  base_url: string | null;
+  has_api_key: boolean;
+  key_hint: string | null;
+}
+
 export interface AiSettingsView {
   provider: AiProvider;
   model_id: string;
@@ -125,13 +135,18 @@ export interface AiSettingsView {
   has_api_key: boolean;
   key_hint: string | null;
   theme: ThemeMode;
+  active_profile_id: string | null;
+  profiles: AiKeyProfile[];
 }
 
 export interface SaveAiSettingsInput {
+  profile_id?: string | null;
+  label?: string | null;
   provider: AiProvider;
   model_id: string;
   base_url: string | null;
   api_key: string | null;
+  make_active?: boolean;
 }
 
 export interface ProviderCapabilities {

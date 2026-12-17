@@ -141,6 +141,17 @@ pub struct BoardData {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiKeyProfile {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub model_id: String,
+    pub base_url: Option<String>,
+    pub has_api_key: bool,
+    pub key_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSettingsView {
     pub provider: String, // "gemini" | "openai" | "anthropic" | "custom"
     pub model_id: String,
@@ -148,14 +159,22 @@ pub struct AiSettingsView {
     pub has_api_key: bool,
     pub key_hint: Option<String>,
     pub theme: String, // "dark" | "light"
+    pub active_profile_id: Option<String>,
+    pub profiles: Vec<AiKeyProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveAiSettingsInput {
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
     pub provider: String,
     pub model_id: String,
     pub base_url: Option<String>,
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub make_active: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

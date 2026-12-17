@@ -12,11 +12,35 @@ import type { ParsedTimetableClass } from "../lapang/timetable/types";
 
 const BYOK_STORAGE_KEY = "prism.byok.settings";
 
+interface StoredBrowserProfile {
+  id: string;
+  label: string;
+  provider: AiProvider;
+  model_id: string;
+  base_url: string | null;
+}
+
 interface StoredByokConfig {
   provider: AiProvider;
   model_id: string;
   base_url: string | null;
   api_keys: Partial<Record<AiProvider, string>>;
+  profiles: StoredBrowserProfile[];
+  active_profile_id: string | null;
+  profile_keys: Record<string, string>;
+}
+
+function defaultLabelFor(provider: AiProvider): string {
+  switch (provider) {
+    case "gemini":
+      return "Google Gemini";
+    case "openai":
+      return "OpenAI";
+    case "anthropic":
+      return "Anthropic Claude";
+    case "custom":
+      return "OpenRouter / Custom";
+  }
 }
 
 function defaultModelFor(provider: AiProvider): string {
@@ -49,29 +73,92 @@ function loadConfig(): StoredByokConfig {
   try {
     const raw = localStorage.getItem(BYOK_STORAGE_KEY);
     if (!raw) {
+      const defId = "legacy_gemini";
       return {
         provider: "gemini",
         model_id: "gemini-2.5-flash",
         base_url: null,
         api_keys: {},
+        profiles: [
+          {
+            id: defId,
+            label: "Google Gemini",
+            provider: "gemini",
+            model_id: "gemini-2.5-flash",
+            base_url: null,
+          },
+        ],
+        active_profile_id: defId,
+        profile_keys: {},
       };
     }
     const parsed = JSON.parse(raw) as Partial<StoredByokConfig>;
     const provider = parsed.provider ?? "gemini";
+    const api_keys = parsed.api_keys ?? {};
+    let profiles = Array.isArray(parsed.profiles) ? parsed.profiles : [];
+    const profile_keys: Record<string, string> = { ...(parsed.profile_keys ?? {}) };
+
+    if (profiles.length === 0) {
+      const migrated: StoredBrowserProfile[] = [];
+      for (const prov of ["gemini", "openai", "anthropic", "custom"] as AiProvider[]) {
+        const legacyKey = api_keys[prov];
+        if (legacyKey || prov === provider) {
+          const id = `legacy_${prov}`;
+          migrated.push({
+            id,
+            label: defaultLabelFor(prov),
+            provider: prov,
+            model_id: prov === provider ? parsed.model_id || defaultModelFor(prov) : defaultModelFor(prov),
+            base_url: prov === provider ? parsed.base_url ?? null : null,
+          });
+          if (legacyKey) profile_keys[id] = legacyKey;
+        }
+      }
+      profiles = migrated;
+    }
+
+    const active_profile_id =
+      (parsed.active_profile_id && profiles.some((p) => p.id === parsed.active_profile_id)
+        ? parsed.active_profile_id
+        : profiles.find((p) => p.provider === provider)?.id ?? profiles[0]?.id) ?? null;
+
+    const activeProf = profiles.find((p) => p.id === active_profile_id);
     return {
-      provider,
-      model_id: parsed.model_id || defaultModelFor(provider),
-      base_url: parsed.base_url ?? null,
-      api_keys: parsed.api_keys ?? {},
+      provider: activeProf?.provider ?? provider,
+      model_id: activeProf?.model_id ?? (parsed.model_id || defaultModelFor(provider)),
+      base_url: activeProf ? activeProf.base_url : parsed.base_url ?? null,
+      api_keys,
+      profiles,
+      active_profile_id,
+      profile_keys,
     };
   } catch {
+    const defId = "legacy_gemini";
     return {
       provider: "gemini",
       model_id: "gemini-2.5-flash",
       base_url: null,
       api_keys: {},
+      profiles: [
+        {
+          id: defId,
+          label: "Google Gemini",
+          provider: "gemini",
+          model_id: "gemini-2.5-flash",
+          base_url: null,
+        },
+      ],
+      active_profile_id: defId,
+      profile_keys: {},
     };
   }
+}
+
+function getActiveKey(cfg: StoredByokConfig): string {
+  if (cfg.active_profile_id && cfg.profile_keys[cfg.active_profile_id]) {
+    return cfg.profile_keys[cfg.active_profile_id];
+  }
+  return cfg.api_keys[cfg.provider] ?? "";
 }
 
 function saveConfig(cfg: StoredByokConfig): void {
@@ -85,14 +172,27 @@ function maskKey(key: string | undefined): string | null {
 
 export function getBrowserAiSettings(theme: ThemeMode): AiSettingsView {
   const cfg = loadConfig();
-  const key = cfg.api_keys[cfg.provider];
+  const key = getActiveKey(cfg);
   return {
     provider: cfg.provider,
     model_id: cfg.model_id,
     base_url: cfg.base_url,
     has_api_key: Boolean(key),
-    key_hint: maskKey(key),
+    key_hint: maskKey(key || undefined),
     theme,
+    active_profile_id: cfg.active_profile_id,
+    profiles: cfg.profiles.map((p) => {
+      const pk = cfg.profile_keys[p.id] ?? (p.id === `legacy_${p.provider}` ? cfg.api_keys[p.provider] : undefined);
+      return {
+        id: p.id,
+        label: p.label,
+        provider: p.provider,
+        model_id: p.model_id,
+        base_url: p.base_url,
+        has_api_key: Boolean(pk),
+        key_hint: maskKey(pk),
+      };
+    }),
   };
 }
 
@@ -101,11 +201,70 @@ export function saveBrowserAiSettings(
   theme: ThemeMode
 ): AiSettingsView {
   const cfg = loadConfig();
-  cfg.provider = input.provider;
-  cfg.model_id = input.model_id.trim() || defaultModelFor(input.provider);
-  cfg.base_url = input.base_url?.trim() || null;
+  const label = input.label?.trim() || defaultLabelFor(input.provider);
+  const model_id = input.model_id.trim() || defaultModelFor(input.provider);
+  const base_url = input.base_url?.trim() || null;
+
+  let targetId = input.profile_id?.trim() || "";
+  const existing = targetId ? cfg.profiles.find((p) => p.id === targetId) : undefined;
+  if (existing) {
+    existing.label = label;
+    existing.provider = input.provider;
+    existing.model_id = model_id;
+    existing.base_url = base_url;
+  } else {
+    targetId = `prof_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    cfg.profiles.push({
+      id: targetId,
+      label,
+      provider: input.provider,
+      model_id,
+      base_url,
+    });
+  }
+
   if (input.api_key && input.api_key.trim()) {
+    cfg.profile_keys[targetId] = input.api_key.trim();
     cfg.api_keys[input.provider] = input.api_key.trim();
+  }
+
+  if (input.make_active !== false || !cfg.active_profile_id) {
+    cfg.active_profile_id = targetId;
+    cfg.provider = input.provider;
+    cfg.model_id = model_id;
+    cfg.base_url = base_url;
+  }
+
+  saveConfig(cfg);
+  return getBrowserAiSettings(theme);
+}
+
+export function setBrowserActiveAiProfile(profileId: string, theme: ThemeMode): AiSettingsView {
+  const cfg = loadConfig();
+  const chosen = cfg.profiles.find((p) => p.id === profileId);
+  if (!chosen) {
+    throw new Error("Selected API key profile was not found.");
+  }
+  cfg.active_profile_id = chosen.id;
+  cfg.provider = chosen.provider;
+  cfg.model_id = chosen.model_id;
+  cfg.base_url = chosen.base_url;
+  saveConfig(cfg);
+  return getBrowserAiSettings(theme);
+}
+
+export function deleteBrowserAiProfile(profileId: string, theme: ThemeMode): AiSettingsView {
+  const cfg = loadConfig();
+  cfg.profiles = cfg.profiles.filter((p) => p.id !== profileId);
+  delete cfg.profile_keys[profileId];
+  if (cfg.active_profile_id === profileId) {
+    const next = cfg.profiles[0] ?? null;
+    cfg.active_profile_id = next?.id ?? null;
+    if (next) {
+      cfg.provider = next.provider;
+      cfg.model_id = next.model_id;
+      cfg.base_url = next.base_url;
+    }
   }
   saveConfig(cfg);
   return getBrowserAiSettings(theme);
@@ -113,6 +272,9 @@ export function saveBrowserAiSettings(
 
 export function deleteBrowserApiKey(provider: AiProvider, theme: ThemeMode): AiSettingsView {
   const cfg = loadConfig();
+  if (cfg.active_profile_id) {
+    delete cfg.profile_keys[cfg.active_profile_id];
+  }
   delete cfg.api_keys[provider];
   saveConfig(cfg);
   return getBrowserAiSettings(theme);
@@ -133,7 +295,7 @@ function capsFor(provider: AiProvider) {
 
 export async function testBrowserAiConnection(): Promise<ConnectionTestResult> {
   const cfg = loadConfig();
-  const key = cfg.api_keys[cfg.provider] ?? "";
+  const key = getActiveKey(cfg);
   const caps = capsFor(cfg.provider);
   const start = performance.now();
 
@@ -283,7 +445,7 @@ async function callByokTextOrMedia(params: {
   mimeType?: string | null;
 }): Promise<string> {
   const cfg = loadConfig();
-  const key = cfg.api_keys[cfg.provider] ?? "";
+  const key = getActiveKey(cfg);
   if (!key && cfg.provider !== "custom") {
     throw new Error(`No API key configured on this device for ${cfg.provider}. Open Settings to add your key.`);
   }

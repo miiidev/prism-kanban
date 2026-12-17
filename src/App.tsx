@@ -678,6 +678,8 @@ export function App() {
           sync={sync}
           plans={lapangPlans}
           timetable={timetable}
+          aiSettings={aiSettings}
+          onAiSettingsChange={setAiSettings}
           tasks={allTasks}
           tree={tree}
           board={board}
@@ -777,6 +779,12 @@ export function App() {
           ) : mode === "timetable" ? (
             <TimetableView
               timetable={timetable}
+              aiSettings={aiSettings}
+              onAiSettingsChange={setAiSettings}
+              onOpenAiSettings={() => {
+                setSettingsTab("ai");
+                setSettingsOpen(true);
+              }}
               onSaveTimetable={handleSaveTimetable}
               onToast={showToast}
             />
@@ -862,6 +870,7 @@ export function App() {
         open={importOpen}
         activeFolder={activeInfo?.node ?? null}
         aiSettings={aiSettings}
+        onAiSettingsChange={setAiSettings}
         initialClipboardImage={clipboardSnip}
         initialSharedText={sharedText}
         initialSharedFile={sharedFile}

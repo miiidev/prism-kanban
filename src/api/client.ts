@@ -21,12 +21,14 @@ import type {
 } from "../types";
 import type { ParsedTimetableClass } from "../lib/lapang/timetable/types";
 import {
+  deleteBrowserAiProfile,
   deleteBrowserApiKey,
   extractTimetableImageWithByok,
   getBrowserAiSettings,
   parseTimetableAiJson,
   runBrowserExtraction,
   saveBrowserAiSettings,
+  setBrowserActiveAiProfile,
   testBrowserAiConnection,
 } from "../lib/web/browserAi";
 import {
@@ -258,6 +260,18 @@ export const api = {
     if (isTauri()) return tauriInvoke<AiSettingsView>("delete_api_key", { provider });
     const theme = (await idbGetTheme()) ?? "light";
     return deleteBrowserApiKey(provider as AiSettingsView["provider"], theme);
+  },
+
+  setActiveAiProfile: async (profileId: string): Promise<AiSettingsView> => {
+    if (isTauri()) return tauriInvoke<AiSettingsView>("set_active_ai_profile", { profileId });
+    const theme = (await idbGetTheme()) ?? "light";
+    return setBrowserActiveAiProfile(profileId, theme);
+  },
+
+  deleteAiProfile: async (profileId: string): Promise<AiSettingsView> => {
+    if (isTauri()) return tauriInvoke<AiSettingsView>("delete_ai_profile", { profileId });
+    const theme = (await idbGetTheme()) ?? "light";
+    return deleteBrowserAiProfile(profileId, theme);
   },
 
   getSavedTheme: async (): Promise<ThemeMode | null> => {

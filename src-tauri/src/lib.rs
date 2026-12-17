@@ -222,6 +222,24 @@ fn delete_api_key(state: State<AppState>, provider: String) -> Result<AiSettings
 }
 
 #[tauri::command]
+fn set_active_ai_profile(
+    state: State<AppState>,
+    profile_id: String,
+) -> Result<AiSettingsView, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    settings::set_active_ai_profile(&conn, &profile_id)
+}
+
+#[tauri::command]
+fn delete_ai_profile(
+    state: State<AppState>,
+    profile_id: String,
+) -> Result<AiSettingsView, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    settings::delete_ai_profile(&conn, &profile_id)
+}
+
+#[tauri::command]
 fn save_theme(state: State<AppState>, theme: String) -> Result<(), String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     settings::save_theme(&conn, &theme)
@@ -344,6 +362,8 @@ pub fn run() {
             get_ai_settings,
             save_ai_settings,
             delete_api_key,
+            set_active_ai_profile,
+            delete_ai_profile,
             save_theme,
             test_ai_connection,
             get_all_tasks_for_scheduling,

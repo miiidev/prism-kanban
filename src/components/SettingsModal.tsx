@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Cloud, Eye, EyeOff, Key, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
+import { Check, Cloud, Eye, EyeOff, Key, Plus, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../api/tauri";
 import { LEAD_MINUTE_OPTIONS, type ThemePref, updatePrefs, usePrefs } from "../lib/prefs";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
-import type { AiProvider, AiSettingsView, ConnectionTestResult } from "../types";
+import type { AiKeyProfile, AiProvider, AiSettingsView, ConnectionTestResult } from "../types";
 import { CloudSyncPanel } from "./CloudSyncPanel";
 import { FocusToggles } from "./lapang/FocusToggles";
 import { SlidingSegmented } from "./lapang/SlidingSegmented";
@@ -59,12 +59,12 @@ const PROVIDERS: {
   },
   {
     id: "custom",
-    label: "Custom / Ollama",
+    label: "Custom / OpenRouter",
     caps: "Local / OpenAI API",
-    defaultModel: "llama3.2",
-    defaultBaseUrl: "http://localhost:11434/v1",
-    presets: ["llama3.2", "qwen2.5:14b", "mistral"],
-    keyHint: "Optional for local Ollama/LM Studio; required for OpenRouter or hosted endpoints.",
+    defaultModel: "google/gemini-2.0-flash-exp:free",
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    presets: ["google/gemini-2.0-flash-exp:free", "llama3.2", "qwen2.5:14b"],
+    keyHint: "Works with OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint.",
   },
 ];
 
@@ -83,6 +83,8 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<"ai" | "sync" | "prefs">(initialTab);
   const [reminderHint, setReminderHint] = useState<string | null>(null);
   const prefs = usePrefs();
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [profileLabel, setProfileLabel] = useState("");
   const [provider, setProvider] = useState<AiProvider>("gemini");
   const [modelId, setModelId] = useState("gemini-2.5-flash");
   const [baseUrl, setBaseUrl] = useState("");
@@ -99,28 +101,62 @@ export function SettingsModal({
     if (open) setActiveTab(initialTab);
   }, [open, initialTab]);
 
+  const loadProfileIntoForm = (p: AiKeyProfile | null, fallback?: AiSettingsView | null) => {
+    if (p) {
+      setEditingProfileId(p.id);
+      setProfileLabel(p.label);
+      setProvider(p.provider);
+      setModelId(p.model_id);
+      setBaseUrl(p.base_url ?? "");
+      setHasSavedKey(p.has_api_key);
+      setSavedKeyHint(p.key_hint);
+    } else if (fallback) {
+      setEditingProfileId(fallback.active_profile_id);
+      setProfileLabel("");
+      setProvider(fallback.provider);
+      setModelId(fallback.model_id);
+      setBaseUrl(fallback.base_url ?? "");
+      setHasSavedKey(fallback.has_api_key);
+      setSavedKeyHint(fallback.key_hint);
+    }
+    setApiKeyInput("");
+    setTestResult(null);
+    setError(null);
+  };
+
   useEffect(() => {
     if (open && initialSettings) {
-      setProvider(initialSettings.provider);
-      setModelId(initialSettings.model_id);
-      setBaseUrl(initialSettings.base_url ?? "");
-      setHasSavedKey(initialSettings.has_api_key);
-      setSavedKeyHint(initialSettings.key_hint);
-      setApiKeyInput("");
-      setTestResult(null);
-      setError(null);
+      const activeProf =
+        initialSettings.profiles.find((p) => p.id === initialSettings.active_profile_id) ??
+        initialSettings.profiles[0] ??
+        null;
+      loadProfileIntoForm(activeProf, initialSettings);
     }
   }, [open, initialSettings]);
 
   if (!open) return null;
 
   const activeMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
+  const profiles = initialSettings?.profiles ?? [];
+
+  const handleStartNewProfile = () => {
+    setEditingProfileId(null);
+    setProfileLabel("");
+    setProvider("custom");
+    setModelId("google/gemini-2.0-flash-exp:free");
+    setBaseUrl("https://openrouter.ai/api/v1");
+    setApiKeyInput("");
+    setHasSavedKey(false);
+    setSavedKeyHint(null);
+    setTestResult(null);
+    setError(null);
+  };
 
   const handleSelectProvider = (next: AiProvider) => {
     setProvider(next);
     const meta = PROVIDERS.find((p) => p.id === next)!;
     setModelId(meta.defaultModel);
-    setBaseUrl("");
+    setBaseUrl(next === "custom" ? meta.defaultBaseUrl : "");
     setApiKeyInput("");
     setTestResult(null);
     setError(null);
@@ -131,11 +167,15 @@ export function SettingsModal({
     setError(null);
     try {
       const updated = await api.saveAiSettings({
+        profile_id: editingProfileId,
+        label: profileLabel.trim() || activeMeta.label,
         provider,
         model_id: modelId.trim() || activeMeta.defaultModel,
         base_url: baseUrl.trim() || null,
         api_key: apiKeyInput.trim() || null,
+        make_active: true,
       });
+      setEditingProfileId(updated.active_profile_id);
       setHasSavedKey(updated.has_api_key);
       setSavedKeyHint(updated.key_hint);
       setApiKeyInput("");
@@ -146,6 +186,35 @@ export function SettingsModal({
       return null;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleUseProfile = async (profileId: string) => {
+    setError(null);
+    try {
+      const updated = await api.setActiveAiProfile(profileId);
+      onSaved(updated);
+      const chosen = updated.profiles.find((p) => p.id === profileId) ?? null;
+      loadProfileIntoForm(chosen, updated);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const handleDeleteProfile = async (profileId: string) => {
+    setError(null);
+    try {
+      const updated = await api.deleteAiProfile(profileId);
+      onSaved(updated);
+      if (editingProfileId === profileId) {
+        const nextProf =
+          updated.profiles.find((p) => p.id === updated.active_profile_id) ??
+          updated.profiles[0] ??
+          null;
+        loadProfileIntoForm(nextProf, updated);
+      }
+    } catch (e) {
+      setError(String(e));
     }
   };
 
@@ -467,303 +536,292 @@ export function SettingsModal({
             </div>
           </div>
         ) : (
-          <>
-
-        {/* Provider Selector */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-            Provider
-          </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {PROVIDERS.map((p) => {
-              const active = p.id === provider;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleSelectProvider(p.id)}
-                  className="text-left p-2.5 rounded-lg border transition-colors"
-                  style={{
-                    backgroundColor: active ? "var(--color-accent-subtle)" : "var(--color-bg-chrome)",
-                    borderColor: active ? "var(--color-border-accent)" : "var(--color-border-subtle)",
-                  }}
-                >
-                  <div
-                    className="text-[13px] font-medium"
-                    style={{ color: active ? "var(--color-accent-text)" : "var(--color-text-primary)" }}
-                  >
-                    {p.label}
-                  </div>
-                  <div
-                    className="text-[11px] mt-0.5"
-                    style={{ color: active ? "var(--color-accent-text)" : "var(--color-text-muted)" }}
-                  >
-                    {p.caps}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Model ID */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-              Model ID
-            </label>
-            <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-              Any model ID supported by {activeMeta.label}
-            </span>
-          </div>
-          <input
-            value={modelId}
-            onChange={(e) => setModelId(e.target.value)}
-            placeholder={activeMeta.defaultModel}
-            className="w-full px-3 py-2 rounded-md border text-xs font-mono outline-none"
-            style={{
-              backgroundColor: "var(--color-bg-chrome)",
-              borderColor: "var(--color-border-default)",
-              color: "var(--color-text-primary)",
-            }}
-          />
-          <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
-            <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-              Presets:
-            </span>
-            {activeMeta.presets.map((preset) => {
-              const active = modelId === preset;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setModelId(preset)}
-                  className="px-2 py-0.5 rounded-full border text-[11px] font-mono"
-                  style={{
-                    backgroundColor: active ? "var(--color-accent-subtle)" : "var(--color-bg-chrome)",
-                    borderColor: active ? "var(--color-border-accent)" : "var(--color-border-subtle)",
-                    color: active ? "var(--color-accent-text)" : "var(--color-text-secondary)",
-                  }}
-                >
-                  {preset}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* API Key (BYOK) */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-              API Key (BYOK)
-            </label>
-            <span
-              className="inline-flex items-center gap-1 text-[11px]"
-              style={{ color: "var(--color-status-low-text)" }}
-            >
-              <ShieldCheck className="w-3 h-3" />
-              Stored in Windows Credential Manager
-            </span>
-          </div>
-
-          <div
-            className="flex items-center gap-2 px-3 py-2 rounded-md border"
-            style={{
-              backgroundColor: "var(--color-bg-chrome)",
-              borderColor: "var(--color-border-default)",
-            }}
-          >
-            <Key className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--color-text-muted)" }} />
-            <input
-              type={showKey ? "text" : "password"}
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder={
-                hasSavedKey && savedKeyHint
-                  ? savedKeyHint
-                  : provider === "custom"
-                  ? "Optional API key..."
-                  : "Paste your API key..."
-              }
-              className="flex-1 text-xs font-mono bg-transparent outline-none"
-              style={{ color: "var(--color-text-primary)" }}
-            />
-            <button
-              type="button"
-              onClick={() => setShowKey((v) => !v)}
-              className="p-0.5"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            </button>
-            {hasSavedKey && (
-              <button
-                type="button"
-                onClick={handleRemoveKey}
-                className="text-[11px] font-medium hover:underline"
-                style={{ color: "var(--color-status-high-text)" }}
-              >
-                Remove
-              </button>
-            )}
-          </div>
-          <p className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-            {activeMeta.keyHint}
-          </p>
-        </div>
-
-        {/* Custom Base URL */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-            Custom Base URL (optional — for Ollama, OpenRouter, or proxies)
-          </label>
-          <input
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder={activeMeta.defaultBaseUrl}
-            className="w-full px-3 py-2 rounded-md border text-xs font-mono outline-none"
-            style={{
-              backgroundColor: "var(--color-bg-chrome)",
-              borderColor: "var(--color-border-subtle)",
-              color: "var(--color-text-primary)",
-            }}
-          />
-        </div>
-
-        {/* Connection Test Panel */}
-        <div
-          className="p-3 rounded-lg border flex items-center justify-between gap-3"
-          style={{
-            backgroundColor: "var(--color-bg-chrome)",
-            borderColor: "var(--color-border-subtle)",
-          }}
-        >
-          <div className="space-y-1.5 min-w-0">
-            {testResult ? (
-              <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: testResult.ok
-                      ? "var(--color-status-low-dot)"
-                      : "var(--color-status-high-dot)",
-                  }}
-                />
-                <span
-                  className="truncate"
-                  style={{
-                    color: testResult.ok
-                      ? "var(--color-status-low-text)"
-                      : "var(--color-status-high-text)",
-                  }}
-                >
-                  {testResult.message}
+          <div className="space-y-4">
+            {/* Saved API Key Profiles List */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink">
+                  Saved API Keys ({profiles.length})
                 </span>
-              </div>
-            ) : (
-              <div className="text-[11px] font-mono" style={{ color: "var(--color-text-muted)" }}>
-                {hasSavedKey || provider === "custom"
-                  ? "Ready to verify credentials & latency"
-                  : "Add your API key above to enable AI extraction"}
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5">
-              <span
-                className="px-2 py-0.5 rounded-full border text-[10px]"
-                style={{
-                  backgroundColor: "var(--color-bg-surface)",
-                  borderColor: "var(--color-border-subtle)",
-                  color: "var(--color-text-secondary)",
-                }}
-              >
-                Vision ✓
-              </span>
-              {(provider === "gemini" || provider === "anthropic") && (
-                <span
-                  className="px-2 py-0.5 rounded-full border text-[10px]"
-                  style={{
-                    backgroundColor: "var(--color-bg-surface)",
-                    borderColor: "var(--color-border-subtle)",
-                    color: "var(--color-text-secondary)",
-                  }}
+                <button
+                  type="button"
+                  onClick={handleStartNewProfile}
+                  className="pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal bg-teal-soft text-teal-dark text-[11px] font-bold"
                 >
-                  PDF ✓
+                  <Plus className="w-3 h-3" />
+                  <span>Add new key</span>
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-0.5">
+                {profiles.map((p) => {
+                  const isActive = p.id === initialSettings?.active_profile_id;
+                  const provLabel = PROVIDERS.find((x) => x.id === p.provider)?.label ?? p.provider;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`p-2.5 rounded-xl border flex items-center justify-between gap-2.5 ${
+                        isActive
+                          ? "border-teal bg-teal-soft"
+                          : "border-line bg-muted/50"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[13px] font-bold text-ink truncate">
+                            {p.label}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full border border-line bg-surface text-[10px] font-semibold text-ink-secondary">
+                            {provLabel}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-ink-secondary truncate mt-0.5">
+                          {p.model_id} · {p.key_hint ?? "No key saved"}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isActive ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal text-on-brand text-[11px] font-bold">
+                            <Check className="w-3 h-3" />
+                            <span>Active</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleUseProfile(p.id)}
+                            className="pressable px-2.5 py-1 rounded-lg border border-line bg-surface text-[11px] font-bold text-ink hover:bg-muted"
+                          >
+                            Use
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => loadProfileIntoForm(p, initialSettings)}
+                          className="pressable px-2 py-1 rounded-lg border border-line bg-surface text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                        >
+                          Edit
+                        </button>
+                        {profiles.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteProfile(p.id)}
+                            aria-label={`Delete ${p.label}`}
+                            className="pressable p-1.5 rounded-lg border border-line bg-surface text-danger-ink hover:bg-danger-bg"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Add / Edit Key Profile Form */}
+            <div className="p-3.5 rounded-xl border border-line bg-muted/40 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-ink">
+                  {editingProfileId ? "Edit Key Profile" : "Add New API Key Profile"}
                 </span>
+                {editingProfileId && (
+                  <span className="text-[11px] text-ink-subtle">
+                    Editing "{profileLabel || activeMeta.label}"
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-ink-secondary">
+                    Profile Name
+                  </label>
+                  <input
+                    value={profileLabel}
+                    onChange={(e) => setProfileLabel(e.target.value)}
+                    placeholder={activeMeta.label}
+                    className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs text-ink outline-none focus:border-teal"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-ink-secondary">
+                    Provider
+                  </label>
+                  <div className="grid grid-cols-4 gap-1">
+                    {PROVIDERS.map((p) => {
+                      const active = p.id === provider;
+                      const short = p.id === "anthropic" ? "Claude" : p.id === "gemini" ? "Gemini" : p.id === "openai" ? "OpenAI" : "Custom";
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectProvider(p.id)}
+                          className={`py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                            active
+                              ? "border-teal bg-teal text-on-brand"
+                              : "border-line bg-surface text-ink-secondary hover:text-ink"
+                          }`}
+                        >
+                          {short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-ink-secondary">
+                    Model ID
+                  </label>
+                  <input
+                    value={modelId}
+                    onChange={(e) => setModelId(e.target.value)}
+                    placeholder={activeMeta.defaultModel}
+                    className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs font-mono text-ink outline-none focus:border-teal"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-ink-secondary">
+                    Base URL (optional)
+                  </label>
+                  <input
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder={activeMeta.defaultBaseUrl}
+                    className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs font-mono text-ink outline-none focus:border-teal"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center flex-wrap gap-1.5">
+                <span className="text-[11px] text-ink-subtle">Presets:</span>
+                {activeMeta.presets.map((preset) => {
+                  const active = modelId === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setModelId(preset)}
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-mono ${
+                        active
+                          ? "border-teal bg-teal-soft text-teal-dark font-bold"
+                          : "border-line bg-surface text-ink-secondary"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold text-ink-secondary">
+                    API Key (BYOK)
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] text-teal-dark font-medium">
+                    <ShieldCheck className="w-3 h-3" />
+                    Device-only
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-line-strong bg-surface">
+                    <Key className="w-3.5 h-3.5 shrink-0 text-ink-subtle" />
+                    <input
+                      type={showKey ? "text" : "password"}
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                      placeholder={
+                        hasSavedKey && savedKeyHint
+                          ? savedKeyHint
+                          : provider === "custom"
+                            ? "Paste OpenRouter / API key..."
+                            : "Paste your API key..."
+                      }
+                      className="flex-1 text-xs font-mono bg-transparent text-ink outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((v) => !v)}
+                      className="p-0.5 text-ink-subtle hover:text-ink"
+                    >
+                      {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                    {hasSavedKey && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveKey}
+                        className="text-[10px] font-semibold text-danger-ink hover:underline"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={testing || saving}
+                    onClick={handleTest}
+                    className="pressable px-3 py-1.5 rounded-lg border border-line bg-surface text-xs font-semibold text-ink hover:bg-muted disabled:opacity-50"
+                  >
+                    {testing ? "Testing..." : "Test"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                    className="pressable px-3 py-1.5 rounded-lg bg-teal text-on-brand text-xs font-bold hover:bg-teal-hover disabled:opacity-50"
+                  >
+                    {saving ? "Saving..." : "Save"}
+                  </button>
+                </div>
+                <p className="text-[10px] text-ink-subtle">{activeMeta.keyHint}</p>
+              </div>
+
+              {testResult && (
+                <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: testResult.ok
+                        ? "var(--color-status-low-dot)"
+                        : "var(--color-status-high-dot)",
+                    }}
+                  />
+                  <span
+                    style={{
+                      color: testResult.ok
+                        ? "var(--color-status-low-text)"
+                        : "var(--color-status-high-text)",
+                    }}
+                  >
+                    {testResult.message}
+                  </span>
+                </div>
               )}
-              {provider === "gemini" && (
-                <span
-                  className="px-2 py-0.5 rounded-full text-[10px]"
-                  style={{
-                    backgroundColor: "var(--color-status-audio-bg)",
-                    color: "var(--color-status-audio-text)",
-                  }}
-                >
-                  Native Audio ✓
-                </span>
+
+              {error && (
+                <div className="text-xs font-medium text-danger-ink">{error}</div>
               )}
             </div>
+
+            {/* Footer */}
+            <div className="pt-1 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-ink-subtle">
+                All keys stay strictly on this device and never sync to cloud.
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="pressable px-4 py-2 rounded-lg bg-teal text-on-brand text-xs font-bold hover:bg-teal-hover"
+              >
+                Done
+              </button>
+            </div>
           </div>
-
-          <button
-            type="button"
-            disabled={testing || saving}
-            onClick={handleTest}
-            className="px-3 py-1.5 rounded-md border text-xs font-medium shrink-0 transition-colors hover:brightness-110 disabled:opacity-50"
-            style={{
-              backgroundColor: "var(--color-bg-elevated)",
-              borderColor: "var(--color-border-default)",
-              color: "var(--color-text-primary)",
-            }}
-          >
-            {testing ? "Testing..." : "Test Connection"}
-          </button>
-        </div>
-
-        {error && (
-          <p className="text-xs" style={{ color: "var(--color-status-high-text)" }}>
-            {error}
-          </p>
-        )}
-
-        {/* Footer */}
-        <div className="flex items-center justify-between pt-1">
-          <span
-            className="inline-flex items-center gap-1.5 text-[11px]"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Requests go directly from your PC to your provider
-          </span>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 text-xs font-medium"
-              style={{ color: "var(--color-text-secondary)" }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={async () => {
-                const res = await handleSave();
-                if (res) onClose();
-              }}
-              className="px-3.5 py-1.5 rounded-md text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
-              style={{
-                backgroundColor: "var(--color-accent-primary)",
-                color: "var(--color-text-on-accent)",
-              }}
-            >
-              {saving ? "Saving..." : "Save Settings"}
-            </button>
-          </div>
-        </div>
-          </>
         )}
       </div>
     </div>

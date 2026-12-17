@@ -23,6 +23,8 @@ import { parseTimetableIcs } from "../lib/lapang/timetable/parseIcs";
 import { parseTimetablePortalInput, SAMPLE_PORTAL_PASTE } from "../lib/lapang/timetable/parseText";
 import type { ParsedTimetableClass } from "../lib/lapang/timetable/types";
 import { visibleGridDays } from "../lib/lapang/timetable/weeklyGrid";
+import type { AiSettingsView } from "../types";
+import { AiKeySwitcher } from "./AiKeySwitcher";
 import { EditModeBanner, EditScheduleButton, useScheduleEditMode } from "./lapang/EditMode";
 import { SlidingSegmented } from "./lapang/SlidingSegmented";
 import { WeeklyClassGrid } from "./lapang/WeeklyClassGrid";
@@ -32,6 +34,9 @@ type PreferredTime = TimetableData["preferredTime"];
 
 interface TimetableViewProps {
   timetable: TimetableData;
+  aiSettings?: AiSettingsView | null;
+  onAiSettingsChange?: (next: AiSettingsView) => void;
+  onOpenAiSettings?: () => void;
   onSaveTimetable: (next: TimetableData) => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -39,7 +44,14 @@ interface TimetableViewProps {
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const WEEKDAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function TimetableView({ timetable, onSaveTimetable, onToast }: TimetableViewProps) {
+export function TimetableView({
+  timetable,
+  aiSettings,
+  onAiSettingsChange,
+  onOpenAiSettings,
+  onSaveTimetable,
+  onToast,
+}: TimetableViewProps) {
   const [draft, setDraft] = useState<TimetableData>(timetable);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const { isEditing, toggleEditing } = useScheduleEditMode();
@@ -400,20 +412,27 @@ export function TimetableView({ timetable, onSaveTimetable, onToast }: Timetable
             )}
 
             {importTab === "screenshot" && (
-              <div className="flex flex-col items-center justify-center gap-2.5 p-6 rounded-xl border border-dashed border-line-strong bg-muted">
-                <ImageIcon className="w-5 h-5 text-teal-dark" />
-                <span className="text-xs font-semibold text-center text-ink">
-                  Tier 2: Extract classes from a timetable screenshot using your BYOK AI key
-                </span>
-                <button
-                  type="button"
-                  onClick={handleScreenshotImport}
-                  disabled={importingImage}
-                  className="pressable flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-teal text-on-brand text-xs font-bold"
-                >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  <span>{importingImage ? "Extracting..." : "Upload Screenshot"}</span>
-                </button>
+              <div className="space-y-2.5">
+                <AiKeySwitcher
+                  aiSettings={aiSettings ?? null}
+                  onSettingsChange={onAiSettingsChange}
+                  onManageKeys={onOpenAiSettings}
+                />
+                <div className="flex flex-col items-center justify-center gap-2.5 p-6 rounded-xl border border-dashed border-line-strong bg-muted">
+                  <ImageIcon className="w-5 h-5 text-teal-dark" />
+                  <span className="text-xs font-semibold text-center text-ink">
+                    Tier 2: Extract classes from a timetable screenshot using your active AI key
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleScreenshotImport}
+                    disabled={importingImage}
+                    className="pressable flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-teal text-on-brand text-xs font-bold"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>{importingImage ? "Extracting..." : "Upload Screenshot"}</span>
+                  </button>
+                </div>
               </div>
             )}
 

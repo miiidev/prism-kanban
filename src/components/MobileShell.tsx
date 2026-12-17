@@ -24,6 +24,7 @@ import { LEAD_MINUTE_OPTIONS, type ThemePref, updatePrefs, usePrefs } from "../l
 import type { CloudSyncState } from "../lib/sync/syncEngine";
 import { usePwaInstall } from "../lib/web/usePwaInstall";
 import type {
+  AiSettingsView,
   BoardData,
   FolderNode,
   QueuedBriefItem,
@@ -50,6 +51,8 @@ interface MobileShellProps {
   sync: CloudSyncState;
   plans: PlanRecord[];
   timetable: TimetableData;
+  aiSettings?: AiSettingsView | null;
+  onAiSettingsChange?: (next: AiSettingsView) => void;
   tasks: Task[];
   tree: FolderNode[];
   board: BoardData | null;
@@ -95,6 +98,8 @@ export function MobileShell({
   sync,
   plans,
   timetable,
+  aiSettings,
+  onAiSettingsChange,
   tasks,
   tree,
   board,
@@ -261,6 +266,9 @@ export function MobileShell({
         {activeTab === "timetable" && (
           <TimetableView
             timetable={timetable}
+            aiSettings={aiSettings}
+            onAiSettingsChange={onAiSettingsChange}
+            onOpenAiSettings={onOpenAiSettings}
             onSaveTimetable={onSaveTimetable}
             onToast={onToast}
           />

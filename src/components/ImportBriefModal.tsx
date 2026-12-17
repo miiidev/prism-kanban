@@ -25,10 +25,13 @@ import type {
   Priority,
 } from "../types";
 
+import { AiKeySwitcher } from "./AiKeySwitcher";
+
 interface ImportBriefModalProps {
   open: boolean;
   activeFolder: FolderNode | null;
   aiSettings: AiSettingsView | null;
+  onAiSettingsChange?: (next: AiSettingsView) => void;
   initialClipboardImage: string | null;
   initialSharedText?: string | null;
   initialSharedFile?: { name: string; mimeType: string; base64: string } | null;
@@ -52,6 +55,7 @@ export function ImportBriefModal({
   open,
   activeFolder,
   aiSettings,
+  onAiSettingsChange,
   initialClipboardImage,
   initialSharedText,
   initialSharedFile,
@@ -599,6 +603,13 @@ export function ImportBriefModal({
             </button>
           </div>
         )}
+
+        {/* Active AI Key Quick Switcher */}
+        <AiKeySwitcher
+          aiSettings={aiSettings}
+          onSettingsChange={onAiSettingsChange}
+          onManageKeys={onOpenSettings}
+        />
 
         {/* Segmented Tabs */}
         <div

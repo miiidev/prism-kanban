@@ -233,6 +233,10 @@ Frontend communicates with Rust via `invoke()` from `@tauri-apps/api/core`:
 * `save_ai_settings(provider, model_id, base_url, api_key)` — Persists provider/model config in `app_settings` and stores `api_key` in Windows Credential Manager via `keyring`.
 * `delete_api_key(provider)` — Removes the stored API key from Windows Credential Manager.
 * `test_ai_connection()` — Validates the active provider/model/key and returns latency + supported modalities (`vision`, `pdf`, `audio`).
+* `get_all_tasks_for_scheduling()` — Returns all non-deleted tasks with `estimated_minutes` and column status for the Lapang scheduler.
+* `get_timetable()` / `save_timetable(data_json)` — Reads and updates the weekly university timetable, study boundaries, and holiday rules in `timetable_config`.
+* `get_scheduled_sessions()` / `replace_scheduled_sessions(sessions)` / `update_session_status(id, status)` — Persists deterministic study blocks (`planned | done | missed`) in `scheduled_sessions`.
+* `export_workspace_json()` / `import_workspace_json(snapshot)` — Exports and merges workspace folders, columns, tasks, timetable, and sessions using `rev` + `updated_at` conflict resolution (strictly excludes AI API keys).
 
 ---
 
@@ -240,33 +244,52 @@ Frontend communicates with Rust via `invoke()` from `@tauri-apps/api/core`:
 
 ```text
 prism-kanban/
+├── .env.example                 # Optional VITE_FIREBASE_* config template (.env is gitignored)
+├── firestore.rules              # Owner-scoped Cloud Firestore rules (blocks apiKey/api_key fields)
+├── public/
+│   ├── manifest.webmanifest     # Mobile PWA manifest + Web Share Target
+│   ├── sw.js                    # Offline app-shell Service Worker + share-target handler
+│   ├── icon-192.png
+│   └── icon-512.png
 ├── src-tauri/
-│   ├── Cargo.toml               # Rust dependencies (tauri v2, rusqlite, arboard, reqwest, etc.)
+│   ├── Cargo.toml               # Rust dependencies (tauri v2, rusqlite, arboard, reqwest, keyring)
 │   ├── tauri.conf.json          # Window config, app identifier, CSP, permissions
 │   ├── capabilities/
 │   │   └── default.json         # Tauri v2 window/fullscreen/dialog ACL permissions
 │   └── src/
 │       ├── main.rs              # Windows entry point
 │       ├── lib.rs               # Tauri builder, state setup, command registration
-│       ├── db.rs                # SQLite initialization, migrations, seed data, CRUD queries
-│       ├── models.rs            # Serde structs for Folders, Columns, Tasks, and AI Drafts
+│       ├── db.rs                # SQLite schema, idempotent migrations, seed data, snapshot sync
+│       ├── models.rs            # Serde structs for Folders, Columns, Tasks, Timetable, Sessions
 │       ├── clipboard.rs         # Native Windows clipboard image capture via arboard
 │       ├── settings.rs          # BYOK provider/model config & keyring Credential Manager storage
-│       └── ai_extractor.rs      # Multi-provider async AI client & JSON schema builder (Gemini, OpenAI, Anthropic, Custom)
+│       └── ai_extractor.rs      # Multi-provider async AI client & JSON schema builder
 ├── src/
-│   ├── main.tsx
-│   ├── App.tsx                  # Global hotkeys (B, F11, Ctrl+V), active folder state
-│   ├── types.ts                 # TypeScript interfaces matching Rust models
+│   ├── main.tsx                 # React entry + conditional PWA Service Worker registration
+│   ├── App.tsx                  # Responsive desktop/mobile shell, hotkeys, sync & reshuffle wiring
+│   ├── types.ts                 # TypeScript interfaces matching Rust & IndexedDB models
 │   ├── api/
-│   │   └── tauri.ts             # Typed wrappers around Tauri invoke() commands
+│   │   ├── client.ts            # Unified dual-target client (Tauri IPC on desktop, IndexedDB/BrowserAI on web)
+│   │   └── tauri.ts             # Compatibility re-export from client.ts
+│   ├── lib/
+│   │   ├── lapang/              # Ported Lapang pure-TS scheduler, timetable parsers, holidays, .ics, bridge & tests
+│   │   ├── web/                 # IndexedDB store (idbStore.ts) & device-only browser BYOK extractor (browserAi.ts)
+│   │   └── sync/                # Firebase app init (firebase.ts) & real-time snapshot sync hook (syncEngine.ts)
 │   └── components/
-│       ├── BreadcrumbBar.tsx    # Top navigation path + Roll-Up toggle + Import button
+│       ├── BreadcrumbBar.tsx    # Top navigation path, Boards|Schedule|Timetable switcher, sync pill, Import
 │       ├── FolderDrawer.tsx     # Auto-collapsing slide-over Course/Topic/Assignment tree
 │       ├── FolderGridView.tsx   # Child folder cards with completion progress bars
 │       ├── KanbanBoard.tsx      # @dnd-kit multi-column drag-and-drop board
-│       ├── TaskCard.tsx         # Draggable card with inline edit, priority, & due date
-│       ├── ImportBriefModal.tsx # File/audio drop, text paste, clipboard preview, progress & multi-assignment checklist
-│       └── SettingsModal.tsx    # BYOK provider picker, custom model ID, API key field, endpoint URL, & connection test
+│       ├── TaskCard.tsx         # Draggable card with inline edit, priority, duration & Start Focus
+│       ├── TaskDetailDrawer.tsx # Task editor with estimated_minutes chips, audio quote & Start Focus
+│       ├── ScheduleView.tsx     # Lapang Today's Lapang proportional timeline + Week 3D/7D timegrid
+│       ├── TimetableView.tsx    # Lapang WeeklyClassGrid + 2-tier importer + study boundaries
+│       ├── FocusView.tsx        # Ambient countdown ring, Wake Lock, end chime & anchored quote
+│       ├── MobileShell.tsx      # Schedule-centric <768px PWA shell with 5-slot bottom tab bar
+│       ├── CloudSyncPanel.tsx   # Firebase Auth, Sync Now, JSON export/import & Lapang backup import
+│       ├── ImportBriefModal.tsx # File/audio/text/clipboard extractor + offline brief queue
+│       ├── SettingsModal.tsx    # AI Model (BYOK) & Cloud Sync & Backup tabs
+│       └── lapang/              # SlidingSegmented, EditMode, WeeklyClassGrid, WeeklyClassCard, useGridDrag
 ├── package.json
 └── tsconfig.json
 ```
@@ -295,3 +318,13 @@ prism-kanban/
 1. Run `cargo tauri dev`, drag the window onto the extended Spacedesk tablet monitor, toggle fullscreen (`F11`), and verify mouse drag-and-drop responsiveness.
 2. Verify BYOK AI setup in `SettingsModal`, test connection latency/capabilities, and test `Win + Shift + S` → `Ctrl + V` screenshot extraction, PDF assignment import, lecture audio file extraction (`.m4a`/`.mp3`), and SQLite persistence across app restarts.
 3. Build the standalone Windows release binary with `cargo tauri build`.
+
+### Phase 5: Lapang Deterministic Scheduling, Timetable & Ambient Focus
+1. Extend SQLite (`db.rs` / `models.rs`) with `estimated_minutes`, `timetable_config`, `scheduled_sessions`, and `WorkspaceSnapshot` export/import.
+2. Port Lapang's pure-TypeScript scheduler, 2-tier timetable importer, Malaysian public holidays, `.ics` export, and WhatsApp summary into `src/lib/lapang/` with `bridge.ts`.
+3. Build `ScheduleView.tsx` (`Today's Lapang` proportional timeline + `Week Plan` 3D/7D timegrid), `TimetableView.tsx` (ProReg `WeeklyClassGrid` + 2-tier importer + boundaries), and `FocusView.tsx`.
+
+### Phase 6: Mobile Offline PWA & Firebase Cross-Device Sync
+1. Introduce `src/api/client.ts` switching cleanly between Tauri SQLite/Keyring on desktop and IndexedDB (`idbStore.ts`) + device-only `browserAi.ts` + Offline Brief Queue on mobile browsers.
+2. Add `MobileShell.tsx` (Fresh Mint Light Mode default, 5-slot bottom bar `Today | Timetable | + | Boards | Sync`), `public/manifest.webmanifest`, and `public/sw.js`.
+3. Add optional Firebase Auth + Cloud Firestore sync (`src/lib/sync/`, `firestore.rules`, `.env.example`) and **Import Lapang Backup (`.json`)**.

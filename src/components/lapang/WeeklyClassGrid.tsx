@@ -16,7 +16,7 @@ import { WeeklyClassCard } from "./WeeklyClassCard";
 
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const PX_PER_HOUR = 64;
-const GUTTER_PX = 28;
+const GUTTER_PX = 36;
 const COL_GAP_PX = 6;
 const TOP_PAD_PX = 8;
 const CHIP_ROW_PX = 34;
@@ -146,14 +146,20 @@ export function WeeklyClassGrid({
 
   return (
     <div className="relative">
+      {/* Opaque Sticky Time Gutter (prevents scrolled class blocks from clipping behind hours) */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0"
+        className="pointer-events-none absolute left-0 z-20 bg-surface border-r border-line"
+        style={{ top: bodyTop, height: bodyH, width: GUTTER_PX }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 z-20"
         style={{ top: bodyTop, height: bodyH }}
       >
         {hours.map((hr) => (
           <div key={hr} className="absolute inset-x-0" style={{ top: minToY(hr * 60) }}>
-            <span className="absolute -top-[7px] left-0 font-mono text-[9.5px] font-semibold text-ink-subtle">
+            <span className="absolute -top-[7px] left-1 font-mono text-[9.5px] font-semibold text-ink-subtle">
               {String(hr).padStart(2, "0")}
             </span>
             <div className="border-t border-dashed border-line" style={{ marginLeft: GUTTER_PX }} />
@@ -231,7 +237,6 @@ export function WeeklyClassGrid({
       <ScrollHints
         canLeft={canLeft}
         canRight={canRight}
-        bodyTop={bodyTop}
         onLeft={() => scrollByDays(-1)}
         onRight={() => scrollByDays(1)}
       />
@@ -251,35 +256,26 @@ export function WeeklyClassGrid({
 function ScrollHints({
   canLeft,
   canRight,
-  bodyTop,
   onLeft,
   onRight,
 }: {
   canLeft: boolean;
   canRight: boolean;
-  bodyTop: number;
   onLeft: () => void;
   onRight: () => void;
 }) {
   const chevron =
-    "pressable absolute top-1 z-20 inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-ink-secondary shadow-sm";
+    "pressable absolute top-1 z-30 inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-ink-secondary shadow-sm";
   return (
     <>
-      {canLeft && (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute bottom-0 z-10 w-2.5 bg-gradient-to-r from-surface to-transparent"
-          style={{ left: GUTTER_PX, top: bodyTop }}
-        />
-      )}
       {canRight && (
         <div
           aria-hidden
-          className="pointer-events-none absolute top-0 right-0 bottom-0 z-10 w-10 bg-gradient-to-l from-surface to-transparent"
+          className="pointer-events-none absolute top-0 right-0 bottom-0 z-10 w-6 bg-gradient-to-l from-surface to-transparent"
         />
       )}
       {canLeft && (
-        <button type="button" aria-label="Show earlier day" onClick={onLeft} className={`${chevron} left-0`}>
+        <button type="button" aria-label="Show earlier day" onClick={onLeft} className={`${chevron} left-1`}>
           <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2.4} />
         </button>
       )}

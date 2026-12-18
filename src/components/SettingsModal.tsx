@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check, Cloud, Eye, EyeOff, Key, Plus, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Cloud, Eye, EyeOff, Key, Plus, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../api/tauri";
 import { LEAD_MINUTE_OPTIONS, type ThemePref, updatePrefs, usePrefs } from "../lib/prefs";
 import type { CloudSyncState } from "../lib/sync/syncEngine";
+import { useModalPresence } from "../lib/useAnimatedPresence";
 import type { AiKeyProfile, AiProvider, AiSettingsView, ConnectionTestResult } from "../types";
 import { CloudSyncPanel } from "./CloudSyncPanel";
 import { FocusToggles } from "./lapang/FocusToggles";
-import { SlidingSegmented } from "./lapang/SlidingSegmented";
 
 interface SettingsModalProps {
   open: boolean;
@@ -72,8 +72,8 @@ export function SettingsModal({
   open,
   initialTab = "ai",
   initialSettings,
-  themePref,
-  onChangeThemePref,
+  themePref: _themePref,
+  onChangeThemePref: _onChangeThemePref,
   sync,
   onWorkspaceImported,
   onToast,
@@ -81,6 +81,8 @@ export function SettingsModal({
   onSaved,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<"ai" | "sync" | "prefs">(initialTab);
+  const [aiView, setAiView] = useState<"list" | "edit">("list");
+  const [confirmDeleteProfileId, setConfirmDeleteProfileId] = useState<string | null>(null);
   const [reminderHint, setReminderHint] = useState<string | null>(null);
   const prefs = usePrefs();
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
@@ -98,7 +100,11 @@ export function SettingsModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) setActiveTab(initialTab);
+    if (open) {
+      setActiveTab(initialTab);
+      setAiView("list");
+      setConfirmDeleteProfileId(null);
+    }
   }, [open, initialTab]);
 
   const loadProfileIntoForm = (p: AiKeyProfile | null, fallback?: AiSettingsView | null) => {
@@ -124,6 +130,8 @@ export function SettingsModal({
     setError(null);
   };
 
+  const { mounted, closing } = useModalPresence(open, 165);
+
   useEffect(() => {
     if (open && initialSettings) {
       const activeProf =
@@ -134,7 +142,7 @@ export function SettingsModal({
     }
   }, [open, initialSettings]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const activeMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
   const profiles = initialSettings?.profiles ?? [];
@@ -150,6 +158,7 @@ export function SettingsModal({
     setSavedKeyHint(null);
     setTestResult(null);
     setError(null);
+    setAiView("edit");
   };
 
   const handleSelectProvider = (next: AiProvider) => {
@@ -271,9 +280,9 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(5, 7, 10, 0.65)" }}>
+    <div className={`${closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-50 flex items-center justify-center p-4`} style={{ backgroundColor: "rgba(5, 7, 10, 0.65)" }}>
       <div
-        className="w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-xl border shadow-modal p-6 space-y-4"
+        className={`${closing ? "anim-modal-spring-out" : "anim-modal-spring"} w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-xl border shadow-modal p-6 space-y-4`}
         style={{
           backgroundColor: "var(--color-bg-surface)",
           borderColor: "var(--color-border-default)",
@@ -341,6 +350,7 @@ export function SettingsModal({
           })}
         </div>
 
+        <div key={activeTab} className="anim-view-enter">
         {activeTab === "sync" ? (
           <CloudSyncPanel
             sync={sync}
@@ -349,26 +359,6 @@ export function SettingsModal({
           />
         ) : activeTab === "prefs" ? (
           <div className="space-y-3.5">
-            {/* Appearance */}
-            <div
-              className="p-3.5 rounded-xl border space-y-2.5"
-              style={{
-                backgroundColor: "var(--color-bg-chrome)",
-                borderColor: "var(--color-border-subtle)",
-              }}
-            >
-              <div className="text-[13px] font-semibold text-ink">Appearance</div>
-              <SlidingSegmented
-                value={themePref}
-                onChange={onChangeThemePref}
-                options={[
-                  { value: "light", label: "Light" },
-                  { value: "dark", label: "Dark" },
-                  { value: "system", label: "System" },
-                ]}
-              />
-            </div>
-
             {/* Study & Gap Reminders */}
             <div
               className="p-3.5 rounded-xl border space-y-3"
@@ -535,10 +525,10 @@ export function SettingsModal({
               </button>
             </div>
           </div>
-        ) : (
+        ) : aiView === "list" ? (
           <div className="space-y-4">
             {/* Saved API Key Profiles List */}
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-ink">
                   Saved API Keys ({profiles.length})
@@ -546,21 +536,23 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={handleStartNewProfile}
-                  className="pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal bg-teal-soft text-teal-dark text-[11px] font-bold"
+                  className="pressable inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal text-on-brand text-[11px] font-bold hover:bg-teal-hover"
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>Add new key</span>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Key</span>
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-0.5">
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
                 {profiles.map((p) => {
                   const isActive = p.id === initialSettings?.active_profile_id;
                   const provLabel = PROVIDERS.find((x) => x.id === p.provider)?.label ?? p.provider;
+                  const showProviderBadge =
+                    p.label.trim().toLowerCase() !== provLabel.trim().toLowerCase();
                   return (
                     <div
                       key={p.id}
-                      className={`p-2.5 rounded-xl border flex items-center justify-between gap-2.5 ${
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
                         isActive
                           ? "border-teal bg-teal-soft"
                           : "border-line bg-muted/50"
@@ -571,9 +563,11 @@ export function SettingsModal({
                           <span className="text-[13px] font-bold text-ink truncate">
                             {p.label}
                           </span>
-                          <span className="px-2 py-0.5 rounded-full border border-line bg-surface text-[10px] font-semibold text-ink-secondary">
-                            {provLabel}
-                          </span>
+                          {showProviderBadge && (
+                            <span className="px-2 py-0.5 rounded-full border border-line bg-surface text-[10px] font-semibold text-ink-secondary">
+                              {provLabel}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] font-mono text-ink-secondary truncate mt-0.5">
                           {p.model_id} · {p.key_hint ?? "No key saved"}
@@ -597,20 +591,45 @@ export function SettingsModal({
                         )}
                         <button
                           type="button"
-                          onClick={() => loadProfileIntoForm(p, initialSettings)}
-                          className="pressable px-2 py-1 rounded-lg border border-line bg-surface text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                          onClick={() => {
+                            loadProfileIntoForm(p, initialSettings);
+                            setAiView("edit");
+                          }}
+                          className="pressable px-2.5 py-1 rounded-lg border border-line bg-surface text-[11px] font-semibold text-ink-secondary hover:text-ink"
                         >
                           Edit
                         </button>
                         {profiles.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteProfile(p.id)}
-                            aria-label={`Delete ${p.label}`}
-                            className="pressable p-1.5 rounded-lg border border-line bg-surface text-danger-ink hover:bg-danger-bg"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                          confirmDeleteProfileId === p.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteProfileId(null)}
+                                className="px-2 py-1 rounded-lg border border-line bg-surface text-[11px] font-medium text-ink-secondary"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteProfileId(null);
+                                  void handleDeleteProfile(p.id);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-danger text-white text-[11px] font-bold"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteProfileId(p.id)}
+                              aria-label={`Delete ${p.label}`}
+                              className="pressable p-1.5 rounded-lg border border-line bg-surface text-danger-ink hover:bg-danger-bg"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )
                         )}
                       </div>
                     </div>
@@ -619,19 +638,38 @@ export function SettingsModal({
               </div>
             </div>
 
-            {/* Add / Edit Key Profile Form */}
-            <div className="p-3.5 rounded-xl border border-line bg-muted/40 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-ink">
-                  {editingProfileId ? "Edit Key Profile" : "Add New API Key Profile"}
-                </span>
-                {editingProfileId && (
-                  <span className="text-[11px] text-ink-subtle">
-                    Editing "{profileLabel || activeMeta.label}"
-                  </span>
-                )}
-              </div>
+            {/* Footer */}
+            <div className="pt-1 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-ink-subtle">
+                Keys stay strictly on this device and never sync to cloud.
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="pressable px-4 py-2 rounded-lg bg-teal text-on-brand text-xs font-bold hover:bg-teal-hover"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Focused Edit / Add Key Profile View */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setAiView("list")}
+                className="pressable inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-line bg-canvas text-xs font-semibold text-teal-dark hover:bg-muted"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Saved Keys</span>
+              </button>
+              <span className="text-xs font-bold text-ink truncate">
+                {editingProfileId ? `Edit ${profileLabel || activeMeta.label}` : "Add New API Key"}
+              </span>
+            </div>
 
+            <div className="p-4 rounded-xl border border-line bg-muted/40 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-[11px] font-semibold text-ink-secondary">
@@ -672,29 +710,28 @@ export function SettingsModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-ink-secondary">
-                    Model ID
-                  </label>
-                  <input
-                    value={modelId}
-                    onChange={(e) => setModelId(e.target.value)}
-                    placeholder={activeMeta.defaultModel}
-                    className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs font-mono text-ink outline-none focus:border-teal"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-ink-secondary">
-                    Base URL (optional)
-                  </label>
-                  <input
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder={activeMeta.defaultBaseUrl}
-                    className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs font-mono text-ink outline-none focus:border-teal"
-                  />
-                </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-secondary">
+                  Model ID
+                </label>
+                <input
+                  value={modelId}
+                  onChange={(e) => setModelId(e.target.value)}
+                  placeholder={activeMeta.defaultModel}
+                  className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs font-mono text-ink outline-none focus:border-teal"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-secondary">
+                  Base URL (optional)
+                </label>
+                <input
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder={activeMeta.defaultBaseUrl}
+                  className="w-full px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-xs font-mono text-ink outline-none focus:border-teal"
+                />
               </div>
 
               <div className="flex items-center flex-wrap gap-1.5">
@@ -782,25 +819,34 @@ export function SettingsModal({
               </div>
 
               {testResult && (
-                <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: testResult.ok
-                        ? "var(--color-status-low-dot)"
-                        : "var(--color-status-high-dot)",
-                    }}
-                  />
-                  <span
-                    style={{
-                      color: testResult.ok
-                        ? "var(--color-status-low-text)"
-                        : "var(--color-status-high-text)",
-                    }}
-                  >
-                    {testResult.message}
-                  </span>
-                </div>
+                testResult.ok ? (
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: "var(--color-status-low-dot)" }}
+                    />
+                    <span style={{ color: "var(--color-status-low-text)" }}>
+                      {testResult.message}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl border border-danger-border bg-danger-bg space-y-2">
+                    <div className="text-xs font-bold text-danger-ink">
+                      Connection test failed
+                    </div>
+                    <p className="text-[11px] text-ink leading-relaxed">
+                      {testResult.message}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={testing || saving}
+                      onClick={() => void handleTest()}
+                      className="pressable px-2.5 py-1 rounded-lg border border-line bg-surface text-[11px] font-semibold text-ink hover:bg-muted disabled:opacity-50"
+                    >
+                      {testing ? "Testing..." : "Retry Test"}
+                    </button>
+                  </div>
+                )
               )}
 
               {error && (
@@ -823,6 +869,7 @@ export function SettingsModal({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -83,6 +83,12 @@ export interface TimetableRecord {
   updated_at: string;
 }
 
+export interface SyncTombstones {
+  folders: Record<string, string>;
+  columns: Record<string, string>;
+  tasks: Record<string, string>;
+}
+
 export interface WorkspaceSnapshot {
   folders: Folder[];
   columns: Column[];
@@ -90,6 +96,8 @@ export interface WorkspaceSnapshot {
   timetable: TimetableRecord | null;
   sessions: ScheduledSession[];
   exported_at: string;
+  deleted?: SyncTombstones;
+  updated_by?: string;
 }
 
 export interface QueuedBriefItem {

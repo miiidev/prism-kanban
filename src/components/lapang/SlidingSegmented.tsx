@@ -3,6 +3,7 @@ interface SlidingSegmentedProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   size?: "sm" | "md";
+  uppercaseLabels?: boolean;
 }
 
 /**
@@ -13,6 +14,7 @@ export function SlidingSegmented<T extends string>({
   value,
   onChange,
   size = "md",
+  uppercaseLabels = false,
 }: SlidingSegmentedProps<T>) {
   const activeIdx = Math.max(
     0,
@@ -45,9 +47,11 @@ export function SlidingSegmented<T extends string>({
             role="tab"
             aria-selected={isActive}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 cursor-pointer rounded-[8px] font-mono font-bold uppercase transition-colors duration-150 ${
+            className={`relative z-10 cursor-pointer rounded-[8px] font-sans font-semibold transition-colors duration-150 ${
+              uppercaseLabels ? "uppercase " : ""
+            }${
               size === "sm"
-                ? "min-h-[28px] px-2.5 text-[10px]"
+                ? "min-h-[28px] px-2.5 text-[11px]"
                 : "min-h-[34px] px-3 text-xs"
             } ${isActive ? "text-ink" : "text-ink-secondary hover:text-ink"}`}
           >

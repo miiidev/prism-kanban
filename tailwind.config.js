@@ -4,8 +4,12 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Geist"', "Inter", "system-ui", "-apple-system", "sans-serif"],
-        mono: ['"Geist Mono"', "ui-monospace", "SFMono-Regular", "Consolas", "monospace"],
+        sans: ['"Plus Jakarta Sans"', "system-ui", "-apple-system", "sans-serif"],
+        mono: ['"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "Consolas", "monospace"],
+      },
+      boxShadow: {
+        overlay: "0 12px 32px rgba(16, 35, 26, 0.14), 0 2px 6px rgba(16, 35, 26, 0.06)",
+        modal: "0 16px 40px rgba(16, 35, 26, 0.16), 0 4px 12px rgba(16, 35, 26, 0.08)",
       },
       colors: {
         canvas: "var(--color-bg-canvas)",

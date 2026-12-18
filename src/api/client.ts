@@ -1,4 +1,5 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { markHasLocalEdits, recordTombstone } from "../lib/sync/tombstones";
 import type {
   AiSettingsView,
   BoardData,
@@ -77,6 +78,32 @@ function emitWebProgress(event: ExtractProgressEvent) {
   for (const cb of webProgressListeners) cb(event);
 }
 
+type MutationListener = () => void;
+const mutationListeners = new Set<MutationListener>();
+let suppressNotifyDepth = 0;
+
+export function onWorkspaceMutated(cb: MutationListener): () => void {
+  mutationListeners.add(cb);
+  return () => {
+    mutationListeners.delete(cb);
+  };
+}
+
+export async function runWithoutSyncNotification<T>(fn: () => Promise<T>): Promise<T> {
+  suppressNotifyDepth += 1;
+  try {
+    return await fn();
+  } finally {
+    suppressNotifyDepth = Math.max(0, suppressNotifyDepth - 1);
+  }
+}
+
+function notifyWorkspaceMutated() {
+  if (suppressNotifyDepth > 0) return;
+  markHasLocalEdits();
+  for (const cb of mutationListeners) cb();
+}
+
 export const api = {
   getFolderTree: () =>
     isTauri() ? tauriInvoke<FolderNode[]>("get_folder_tree") : idbGetFolderTree(),
@@ -86,14 +113,14 @@ export const api = {
       ? tauriInvoke<UpcomingDeadline[]>("get_upcoming_deadlines")
       : idbGetUpcomingDeadlines(),
 
-  createFolder: (params: {
+  createFolder: async (params: {
     parentId: string | null;
     name: string;
     kind: FolderKind;
     dueDate?: string | null;
     summary?: string | null;
-  }) =>
-    isTauri()
+  }) => {
+    const res = await (isTauri()
       ? tauriInvoke<Folder>("create_folder", {
           parentId: params.parentId,
           name: params.name,
@@ -101,17 +128,20 @@ export const api = {
           dueDate: params.dueDate ?? null,
           summary: params.summary ?? null,
         })
-      : idbCreateFolder(params),
+      : idbCreateFolder(params));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  updateFolder: (params: {
+  updateFolder: async (params: {
     id: string;
     name?: string;
     parentId?: string | null;
     dueDate?: string | null;
     summary?: string | null;
     sortOrder?: number;
-  }) =>
-    isTauri()
+  }) => {
+    const res = await (isTauri()
       ? tauriInvoke<Folder>("update_folder", {
           id: params.id,
           name: params.name ?? null,
@@ -120,30 +150,45 @@ export const api = {
           summary: params.summary === undefined ? null : params.summary,
           sortOrder: params.sortOrder ?? null,
         })
-      : idbUpdateFolder(params),
+      : idbUpdateFolder(params));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  deleteFolder: (id: string) =>
-    isTauri() ? tauriInvoke<void>("delete_folder", { id }) : idbDeleteFolder(id),
+  deleteFolder: async (id: string) => {
+    await (isTauri() ? tauriInvoke<void>("delete_folder", { id }) : idbDeleteFolder(id));
+    if (suppressNotifyDepth === 0) recordTombstone("folders", id);
+    notifyWorkspaceMutated();
+  },
 
   getBoardData: (folderId: string, rollup: boolean) =>
     isTauri()
       ? tauriInvoke<BoardData>("get_board_data", { folderId, rollup })
       : idbGetBoardData(folderId, rollup),
 
-  createColumn: (folderId: string, name: string) =>
-    isTauri()
+  createColumn: async (folderId: string, name: string) => {
+    const res = await (isTauri()
       ? tauriInvoke<Column>("create_column", { folderId, name })
-      : idbCreateColumn(folderId, name),
+      : idbCreateColumn(folderId, name));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  updateColumn: (id: string, name: string) =>
-    isTauri()
+  updateColumn: async (id: string, name: string) => {
+    const res = await (isTauri()
       ? tauriInvoke<Column>("update_column", { id, name })
-      : idbUpdateColumn(id, name),
+      : idbUpdateColumn(id, name));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  deleteColumn: (id: string) =>
-    isTauri() ? tauriInvoke<void>("delete_column", { id }) : idbDeleteColumn(id),
+  deleteColumn: async (id: string) => {
+    await (isTauri() ? tauriInvoke<void>("delete_column", { id }) : idbDeleteColumn(id));
+    if (suppressNotifyDepth === 0) recordTombstone("columns", id);
+    notifyWorkspaceMutated();
+  },
 
-  createTask: (params: {
+  createTask: async (params: {
     folderId: string;
     columnId: string;
     title: string;
@@ -151,8 +196,8 @@ export const api = {
     dueDate?: string | null;
     notes?: string | null;
     estimatedMinutes?: number;
-  }) =>
-    isTauri()
+  }) => {
+    const res = await (isTauri()
       ? tauriInvoke<Task>("create_task", {
           folderId: params.folderId,
           columnId: params.columnId,
@@ -162,9 +207,12 @@ export const api = {
           notes: params.notes ?? null,
           estimatedMinutes: params.estimatedMinutes ?? 45,
         })
-      : idbCreateTask(params),
+      : idbCreateTask(params));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  updateTask: (params: {
+  updateTask: async (params: {
     id: string;
     title?: string;
     priority?: Priority;
@@ -172,8 +220,8 @@ export const api = {
     notes?: string | null;
     columnId?: string;
     estimatedMinutes?: number;
-  }) =>
-    isTauri()
+  }) => {
+    const res = await (isTauri()
       ? tauriInvoke<Task>("update_task", {
           id: params.id,
           title: params.title ?? null,
@@ -183,15 +231,23 @@ export const api = {
           columnId: params.columnId ?? null,
           estimatedMinutes: params.estimatedMinutes ?? null,
         })
-      : idbUpdateTask(params),
+      : idbUpdateTask(params));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  moveTask: (taskId: string, targetColumnId: string, newSortOrder: number) =>
-    isTauri()
+  moveTask: async (taskId: string, targetColumnId: string, newSortOrder: number) => {
+    await (isTauri()
       ? tauriInvoke<void>("move_task", { taskId, targetColumnId, newSortOrder })
-      : idbMoveTask(taskId, targetColumnId, newSortOrder),
+      : idbMoveTask(taskId, targetColumnId, newSortOrder));
+    notifyWorkspaceMutated();
+  },
 
-  deleteTask: (id: string) =>
-    isTauri() ? tauriInvoke<void>("delete_task", { id }) : idbDeleteTask(id),
+  deleteTask: async (id: string) => {
+    await (isTauri() ? tauriInvoke<void>("delete_task", { id }) : idbDeleteTask(id));
+    if (suppressNotifyDepth === 0) recordTombstone("tasks", id);
+    notifyWorkspaceMutated();
+  },
 
   readClipboardImage: async () =>
     isTauri() ? tauriInvoke<string | null>("read_clipboard_image") : null,
@@ -239,10 +295,13 @@ export const api = {
     return extractTimetableImageWithByok(base64, mimeType);
   },
 
-  commitExtractedBrief: (drafts: ExtractionDraft[]) =>
-    isTauri()
+  commitExtractedBrief: async (drafts: ExtractionDraft[]) => {
+    const res = await (isTauri()
       ? tauriInvoke<string[]>("commit_extracted_brief", { drafts })
-      : idbCommitExtractedBrief(drafts),
+      : idbCommitExtractedBrief(drafts));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
   getAiSettings: async (): Promise<AiSettingsView> => {
     if (isTauri()) return tauriInvoke<AiSettingsView>("get_ai_settings");
@@ -298,35 +357,45 @@ export const api = {
   getTimetable: () =>
     isTauri() ? tauriInvoke<TimetableRecord | null>("get_timetable") : idbGetTimetable(),
 
-  saveTimetable: (dataJson: string) =>
-    isTauri()
+  saveTimetable: async (dataJson: string) => {
+    const res = await (isTauri()
       ? tauriInvoke<TimetableRecord>("save_timetable", { dataJson })
-      : idbSaveTimetable(dataJson),
+      : idbSaveTimetable(dataJson));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
   getScheduledSessions: () =>
     isTauri()
       ? tauriInvoke<ScheduledSession[]>("get_scheduled_sessions")
       : idbGetScheduledSessions(),
 
-  replaceScheduledSessions: (sessions: ScheduledSession[]) =>
-    isTauri()
+  replaceScheduledSessions: async (sessions: ScheduledSession[]) => {
+    const res = await (isTauri()
       ? tauriInvoke<ScheduledSession[]>("replace_scheduled_sessions", { sessions })
-      : idbReplaceScheduledSessions(sessions),
+      : idbReplaceScheduledSessions(sessions));
+    notifyWorkspaceMutated();
+    return res;
+  },
 
-  updateSessionStatus: (id: string, status: SessionStatus) =>
-    isTauri()
+  updateSessionStatus: async (id: string, status: SessionStatus) => {
+    await (isTauri()
       ? tauriInvoke<void>("update_session_status", { id, status })
-      : idbUpdateSessionStatus(id, status),
+      : idbUpdateSessionStatus(id, status));
+    notifyWorkspaceMutated();
+  },
 
   exportWorkspaceJson: () =>
     isTauri()
       ? tauriInvoke<WorkspaceSnapshot>("export_workspace_json")
       : idbExportWorkspaceJson(),
 
-  importWorkspaceJson: (snapshot: WorkspaceSnapshot) =>
-    isTauri()
+  importWorkspaceJson: async (snapshot: WorkspaceSnapshot) => {
+    await (isTauri()
       ? tauriInvoke<void>("import_workspace_json", { snapshot })
-      : idbImportWorkspaceJson(snapshot),
+      : idbImportWorkspaceJson(snapshot));
+    notifyWorkspaceMutated();
+  },
 };
 
 export const offlineBriefQueue = {

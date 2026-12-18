@@ -251,16 +251,26 @@ export function AuthScreen({
           {error && (
             <div
               role="alert"
-              className="p-3 rounded-xl border border-danger-border bg-danger-bg text-[13px] font-medium text-danger-ink"
+              className="anim-popover p-3 rounded-xl border border-danger-border bg-danger-bg text-[13px] font-medium text-danger-ink flex items-center justify-between gap-2"
             >
-              {error}
+              <span>{error}</span>
+              {authMode === "signin" && email.trim() && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleResetPassword}
+                  className="px-2.5 py-1 rounded-lg border border-line bg-surface text-xs font-bold text-teal-dark shrink-0 hover:bg-muted"
+                >
+                  Send reset link
+                </button>
+              )}
             </div>
           )}
 
           {notice && (
             <div
               role="status"
-              className="p-3 rounded-xl border border-teal bg-teal-soft text-[13px] font-medium text-teal-dark flex items-center gap-2"
+              className="anim-popover p-3 rounded-xl border border-teal bg-teal-soft text-[13px] font-medium text-teal-dark flex items-center gap-2"
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{notice}</span>

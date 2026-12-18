@@ -117,6 +117,14 @@
   --course-slate-dot: #475569; --course-slate-bg: #e3e9ee; --course-slate-border: #c9d4dd; --course-slate-ink: #1e293b;
 }
 
+:root {
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-move: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring-pop: cubic-bezier(0.34, 1.38, 0.64, 1);
+  --ease-spring-celebrate: cubic-bezier(0.34, 1.48, 0.64, 1);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -130,7 +138,7 @@ body,
   padding: 0;
   background-color: var(--color-bg-canvas);
   color: var(--color-text-primary);
-  font-family: "Geist", Inter, system-ui, -apple-system, sans-serif;
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
@@ -195,23 +203,361 @@ select {
 }
 
 .pressable {
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+  transition: transform 140ms var(--ease-enter), background-color 150ms ease, border-color 150ms ease;
 }
 
 .pressable:active {
   transform: scale(0.97);
+  transition-duration: 60ms;
 }
 
 .transition-spring {
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 280ms var(--ease-enter);
+}
+
+.card-interactive {
+  transition: transform 180ms var(--ease-enter), border-color 150ms ease, box-shadow 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card-interactive:hover {
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalSpringIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes drawerLeftIn {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawerRightIn {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes popoverSpringIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastSpringIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes viewFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes focusEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes celebratePop {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes reducedFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes backdropFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes modalSpringOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+}
+
+@keyframes sheetSlideDown {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+@keyframes drawerLeftOut {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+@keyframes drawerRightOut {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes popoverSpringOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+}
+
+@keyframes toastSpringOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+@keyframes focusExit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes reducedFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.anim-backdrop {
+  animation: backdropFadeIn 180ms var(--ease-enter) both;
+}
+
+.anim-modal-spring {
+  transform-origin: center;
+  animation: modalSpringIn 280ms var(--ease-spring-pop) both;
+}
+
+.anim-sheet-up {
+  animation: sheetSlideUp 260ms var(--ease-sheet) both;
+}
+
+.anim-modal-responsive {
+  animation: sheetSlideUp 260ms var(--ease-sheet) both;
+}
+
+.anim-drawer-left {
+  animation: drawerLeftIn 240ms var(--ease-move) both;
+}
+
+.anim-drawer-right {
+  animation: sheetSlideUp 260ms var(--ease-sheet) both;
+}
+
+@media (min-width: 768px) {
+  .anim-modal-responsive {
+    transform-origin: center;
+    animation: modalSpringIn 280ms var(--ease-spring-pop) both;
+  }
+
+  .anim-drawer-right {
+    animation: drawerRightIn 240ms var(--ease-move) both;
+  }
+}
+
+.anim-popover {
+  animation: popoverSpringIn 180ms var(--ease-spring-pop) both;
+}
+
+.anim-toast {
+  animation: toastSpringIn 240ms var(--ease-spring-pop) both;
+}
+
+.anim-view-enter {
+  animation: viewFadeSlideIn 180ms var(--ease-enter) both;
+}
+
+.anim-focus-enter {
+  animation: focusEnter 240ms var(--ease-enter) both;
+}
+
+.anim-celebrate-badge {
+  animation: celebratePop 400ms var(--ease-spring-celebrate) both;
+}
+
+.anim-backdrop-out {
+  animation: backdropFadeOut 160ms var(--ease-sheet) both;
+}
+
+.anim-modal-spring-out {
+  transform-origin: center;
+  animation: modalSpringOut 160ms var(--ease-sheet) both;
+}
+
+.anim-sheet-down {
+  animation: sheetSlideDown 170ms var(--ease-sheet) both;
+}
+
+.anim-modal-responsive-out {
+  animation: sheetSlideDown 170ms var(--ease-sheet) both;
+}
+
+.anim-drawer-left-out {
+  animation: drawerLeftOut 170ms var(--ease-sheet) both;
+}
+
+.anim-drawer-right-out {
+  animation: sheetSlideDown 170ms var(--ease-sheet) both;
+}
+
+@media (min-width: 768px) {
+  .anim-modal-responsive-out {
+    transform-origin: center;
+    animation: modalSpringOut 160ms var(--ease-sheet) both;
+  }
+
+  .anim-drawer-right-out {
+    animation: drawerRightOut 170ms var(--ease-sheet) both;
+  }
+}
+
+.anim-popover-out {
+  animation: popoverSpringOut 140ms var(--ease-sheet) both;
+}
+
+.anim-toast-out {
+  animation: toastSpringOut 160ms var(--ease-sheet) both;
+}
+
+.anim-focus-out {
+  animation: focusExit 170ms var(--ease-sheet) both;
+}
+
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pressable,
-  .transition-spring,
-  * {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .anim-modal-spring,
+  .anim-sheet-up,
+  .anim-modal-responsive,
+  .anim-drawer-left,
+  .anim-drawer-right,
+  .anim-popover,
+  .anim-toast,
+  .anim-view-enter,
+  .anim-focus-enter,
+  .anim-celebrate-badge {
+    animation: reducedFadeIn 120ms ease-out both;
+  }
+
+  .anim-modal-spring-out,
+  .anim-sheet-down,
+  .anim-modal-responsive-out,
+  .anim-drawer-left-out,
+  .anim-drawer-right-out,
+  .anim-popover-out,
+  .anim-toast-out,
+  .anim-focus-out {
+    animation: reducedFadeOut 100ms ease-out both;
+  }
+
+  .pressable:active,
+  .card-interactive:hover {
+    transform: none;
   }
 }

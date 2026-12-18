@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isTauri, offlineBriefQueue, toggleWindowFullscreen } from "./api/client";
 import { AuthScreen } from "./components/AuthScreen";
 import { BreadcrumbBar } from "./components/BreadcrumbBar";
@@ -13,6 +13,7 @@ import { ReminderScheduler } from "./components/lapang/ReminderScheduler";
 import { MobileShell, type MobileTab } from "./components/MobileShell";
 import { ScheduleView } from "./components/ScheduleView";
 import { SettingsModal } from "./components/SettingsModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
 import { TimetableView } from "./components/TimetableView";
 import {
@@ -32,6 +33,7 @@ import {
   usePrefs,
 } from "./lib/prefs";
 import { useCloudSync } from "./lib/sync/syncEngine";
+import { useAnimatedPresence } from "./lib/useAnimatedPresence";
 import type {
   AiSettingsView,
   AppMode,
@@ -95,6 +97,7 @@ export function App() {
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"ai" | "sync" | "prefs">("ai");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeFocus, setActiveFocus] = useState<{
     task: Task;
     session?: ScheduledSession;
@@ -120,12 +123,25 @@ export function App() {
       return false;
     }
   });
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    onUndo?: () => void | Promise<void>;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const themeInitializedRef = useRef(false);
+  const focusPresence = useAnimatedPresence(activeFocus, 180);
+  const toastPresence = useAnimatedPresence(toast, 165);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3200);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, undo?: { onUndo: () => void | Promise<void> }) => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      setToast({ message: msg, onUndo: undo?.onUndo });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+      }, undo ? 5000 : 3200);
+    },
+    []
+  );
 
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 767px)");
@@ -143,7 +159,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    if (!themeInitializedRef.current) {
+      themeInitializedRef.current = true;
+      document.documentElement.dataset.theme = theme;
+      return;
+    }
+    const root = document.documentElement;
+    root.setAttribute("data-theme-switching", "");
+    root.dataset.theme = theme;
+    void root.offsetHeight;
+    const raf = requestAnimationFrame(() => {
+      root.removeAttribute("data-theme-switching");
+    });
+    return () => cancelAnimationFrame(raf);
   }, [theme]);
 
   const refreshScheduleData = useCallback(async () => {
@@ -171,14 +199,23 @@ export function App() {
   }, []);
 
   const reloadWorkspace = useCallback(async () => {
-    const t = await refreshTree();
-    await refreshScheduleData();
-    if (activeFolderId) {
-      const info = findNodeAndPath(t, activeFolderId);
+    const [t, sched] = await Promise.all([refreshTree(), refreshScheduleData()]);
+    const currentFolderId = activeFolderId;
+    if (currentFolderId) {
+      const info = findNodeAndPath(t, currentFolderId);
       if (info && (info.node.kind === "assignment" || isRollup)) {
         await refreshBoard(info.node.id, info.node.kind !== "assignment" && isRollup);
+      } else if (!info) {
+        const fallback = t[0]?.children[0]?.children[0]?.id ?? null;
+        setActiveFolderId(fallback);
+        setIsRollup(false);
+        setBoard(null);
       }
     }
+    setSelectedTask((prev) => {
+      if (!prev) return null;
+      return sched.tasksList.find((tk) => tk.id === prev.id) ?? null;
+    });
   }, [activeFolderId, isRollup, refreshBoard, refreshScheduleData, refreshTree]);
 
   const sync = useCloudSync(reloadWorkspace);
@@ -344,6 +381,29 @@ export function App() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
 
+      if (e.key === "Escape") {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
+        if (importOpen) {
+          setImportOpen(false);
+          return;
+        }
+        if (selectedTask) {
+          setSelectedTask(null);
+          return;
+        }
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          return;
+        }
+      }
+
       if (e.key === "F11") {
         e.preventDefault();
         try {
@@ -353,6 +413,30 @@ export function App() {
           showToast(String(err));
         }
         return;
+      }
+
+      if (!inInput && e.key === "?" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === "1") {
+          setMode("boards");
+          setSelectedTask(null);
+          return;
+        }
+        if (e.key === "2") {
+          setMode("schedule");
+          setSelectedTask(null);
+          return;
+        }
+        if (e.key === "3") {
+          setMode("timetable");
+          setSelectedTask(null);
+          return;
+        }
       }
 
       if (!inInput && (e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey) {
@@ -377,7 +461,7 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showToast]);
+  }, [showToast, shortcutsOpen, settingsOpen, importOpen, selectedTask, drawerOpen]);
 
   const handleChangeThemePref = async (next: ThemePref) => {
     updatePrefs({ theme: next });
@@ -392,8 +476,7 @@ export function App() {
 
   const reloadAll = useCallback(async () => {
     await reloadWorkspace();
-    await sync.pushNow();
-  }, [reloadWorkspace, sync]);
+  }, [reloadWorkspace]);
 
   const handleReshuffle = useCallback(
     async (overrideTimetable?: TimetableData) => {
@@ -413,9 +496,8 @@ export function App() {
       const nextSessions = lapangPlansToSessions(res.plans);
       const saved = await api.replaceScheduledSessions(nextSessions);
       setSessions(saved);
-      await sync.pushNow();
     },
-    [sync, timetable]
+    [timetable]
   );
 
   const handleSaveTimetable = async (next: TimetableData) => {
@@ -428,7 +510,6 @@ export function App() {
     const nextSessions = lapangPlansToSessions(updatedPlans);
     const saved = await api.replaceScheduledSessions(nextSessions);
     setSessions(saved);
-    await sync.pushNow();
   };
 
   const handleUpdateSessionStatus = async (
@@ -437,7 +518,6 @@ export function App() {
   ) => {
     await api.updateSessionStatus(sessionId, status);
     await refreshScheduleData();
-    await sync.pushNow();
   };
 
   const handleMoveSession = async (
@@ -458,7 +538,6 @@ export function App() {
     );
     const saved = await api.replaceScheduledSessions(updated);
     setSessions(saved);
-    await sync.pushNow();
   };
 
   const handleMoveClass = async (
@@ -484,9 +563,20 @@ export function App() {
     const doneCol = board.columns.find((c) => c.name.toLowerCase() === "done");
     const todoCol = board.columns.find((c) => c.name.toLowerCase() === "to do") ?? board.columns[0];
     if (!doneCol || !todoCol) return;
-    const targetCol = task.column_id === doneCol.id ? todoCol : doneCol;
+    const prevColId = task.column_id;
+    const movingToDone = prevColId !== doneCol.id;
+    const targetCol = movingToDone ? doneCol : todoCol;
     await api.moveTask(task.id, targetCol.id, 0);
     await reloadAll();
+    showToast(
+      movingToDone ? `Marked "${task.title}" done` : `Moved "${task.title}" to ${todoCol.name}`,
+      {
+        onUndo: async () => {
+          await api.moveTask(task.id, prevColId, 0);
+          await reloadAll();
+        },
+      }
+    );
   };
 
   const handleCyclePriority = async (task: Task) => {
@@ -505,10 +595,13 @@ export function App() {
     if (doneCol && task.column_id !== doneCol.id) {
       await api.moveTask(task.id, doneCol.id, 0);
     }
-    setActiveFocus(null);
     await reloadWorkspace();
     await handleReshuffle();
-    showToast(`Completed "${task.title}"`);
+    const updatedBoard = await api.getBoardData(task.folder_id, false);
+    const doneCount = doneCol
+      ? updatedBoard.tasks.filter((t) => t.column_id === doneCol.id).length
+      : 0;
+    return { doneCount, totalCount: updatedBoard.tasks.length };
   };
 
   const handleRescheduleFocusSession = async (session: ScheduledSession) => {
@@ -659,7 +752,6 @@ export function App() {
             // ignore
           }
           setGuestMode(false);
-          await sync.syncNow();
         }}
       />
     );
@@ -686,6 +778,10 @@ export function App() {
           activeFolderId={activeFolderId}
           queuedBriefs={queuedBriefs}
           onSelectFolder={handleSelectFolder}
+          onCreateFolder={async (parentId, name, kind) => {
+            await api.createFolder({ parentId, name, kind });
+            await reloadAll();
+          }}
           onReshuffle={() => handleReshuffle()}
           onUpdateSessionStatus={handleUpdateSessionStatus}
           onApplyPlansSessions={handleApplyPlansSessions}
@@ -735,7 +831,10 @@ export function App() {
             isRollup={isRollup}
             isFullscreen={isFullscreen}
             theme={theme}
-            onChangeMode={setMode}
+            onChangeMode={(next) => {
+              setMode(next);
+              setSelectedTask(null);
+            }}
             onOpenSync={() => {
               setSettingsTab("sync");
               setSettingsOpen(true);
@@ -756,6 +855,7 @@ export function App() {
               setSettingsTab("ai");
               setSettingsOpen(true);
             }}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
             onToggleFullscreen={async () => {
               const next = await toggleWindowFullscreen();
               setIsFullscreen(next);
@@ -763,6 +863,7 @@ export function App() {
           />
 
           {/* Desktop Main Content */}
+          <div key={mode} className="flex-1 flex flex-col min-h-0 anim-view-enter">
           {mode === "schedule" ? (
             <ScheduleView
               plans={lapangPlans}
@@ -826,6 +927,7 @@ export function App() {
               onOpenRollup={activeInfo ? () => setIsRollup(true) : undefined}
             />
           )}
+          </div>
 
           <FolderDrawer
             open={drawerOpen}
@@ -912,12 +1014,13 @@ export function App() {
         onSaved={(updated) => setAiSettings(updated)}
       />
 
-      {activeFocus && (
+      {focusPresence.mounted && focusPresence.presentValue && (
         <FocusView
-          task={activeFocus.task}
-          session={activeFocus.session}
+          task={focusPresence.presentValue.task}
+          session={focusPresence.presentValue.session}
           courseLabel={focusCourseLabel}
           upNextTitle={upNextTitle}
+          closing={focusPresence.closing}
           onComplete={handleCompleteFocus}
           onReschedule={handleRescheduleFocusSession}
           onClose={() => setActiveFocus(null)}
@@ -934,16 +1037,26 @@ export function App() {
         onToast={showToast}
       />
 
-      {toast && (
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {toastPresence.mounted && toastPresence.presentValue && (
         <div
-          className="fixed bottom-20 md:bottom-4 right-4 z-50 px-3.5 py-2 rounded-lg border text-xs font-medium shadow-overlay"
-          style={{
-            backgroundColor: "var(--color-bg-elevated)",
-            borderColor: "var(--color-border-default)",
-            color: "var(--color-text-primary)",
-          }}
+          className={`${toastPresence.closing ? "anim-toast-out pointer-events-none" : "anim-toast"} fixed bottom-20 md:bottom-4 left-4 right-4 md:left-auto md:right-4 z-50 px-3.5 py-2.5 rounded-xl bg-ink text-surface text-xs font-medium shadow-overlay flex items-center justify-between gap-3 max-w-sm md:ml-auto`}
         >
-          {toast}
+          <span className="truncate">{toastPresence.presentValue.message}</span>
+          {toastPresence.presentValue.onUndo && (
+            <button
+              type="button"
+              onClick={async () => {
+                const fn = toastPresence.presentValue?.onUndo;
+                setToast(null);
+                if (fn) await fn();
+              }}
+              className="pressable px-2.5 py-1 rounded-lg bg-teal-soft text-teal-dark text-[11px] font-bold shrink-0 hover:brightness-95"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
     </>

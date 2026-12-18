@@ -4,10 +4,9 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  HelpCircle,
   Kanban,
   Layers,
-  Maximize2,
-  Minimize2,
   Moon,
   PanelLeft,
   Settings,
@@ -32,6 +31,7 @@ interface BreadcrumbBarProps {
   onOpenImport: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenShortcuts?: () => void;
   onToggleFullscreen: () => void;
 }
 
@@ -41,7 +41,7 @@ export function BreadcrumbBar({
   breadcrumbs,
   activeFolder,
   isRollup,
-  isFullscreen,
+  isFullscreen: _isFullscreen,
   theme,
   onChangeMode,
   onOpenSync,
@@ -51,7 +51,8 @@ export function BreadcrumbBar({
   onOpenImport,
   onToggleTheme,
   onOpenSettings,
-  onToggleFullscreen,
+  onOpenShortcuts,
+  onToggleFullscreen: _onToggleFullscreen,
 }: BreadcrumbBarProps) {
   const showRollupToggle =
     mode === "boards" &&
@@ -82,7 +83,7 @@ export function BreadcrumbBar({
         <button
           type="button"
           onClick={onToggleDrawer}
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs font-medium transition-colors hover:brightness-110"
+          className="pressable flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs font-medium transition-colors hover:brightness-110"
           style={{
             backgroundColor: "var(--color-bg-surface)",
             borderColor: "var(--color-border-subtle)",
@@ -127,7 +128,7 @@ export function BreadcrumbBar({
                 key={id}
                 type="button"
                 onClick={() => onChangeMode(id)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors"
+                className="pressable flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors"
                 style={{
                   backgroundColor: active ? "var(--color-accent-primary)" : "transparent",
                   color: active ? "var(--color-text-on-accent)" : "var(--color-text-secondary)",
@@ -203,7 +204,7 @@ export function BreadcrumbBar({
         <button
           type="button"
           onClick={onOpenSync}
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors hover:brightness-110"
+          className="pressable flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors hover:brightness-110"
           style={{
             backgroundColor:
               syncStatus === "synced" ? "var(--color-accent-subtle)" : "var(--color-bg-surface)",
@@ -212,7 +213,15 @@ export function BreadcrumbBar({
             color:
               syncStatus === "synced" ? "var(--color-accent-text)" : "var(--color-text-secondary)",
           }}
-          title="Cloud Sync & Backup"
+          title={
+            syncStatus === "synced"
+              ? "Real-time cloud sync active"
+              : syncStatus === "syncing"
+              ? "Syncing changes to cloud..."
+              : syncStatus === "offline"
+              ? "Offline · changes will auto-sync when online"
+              : "Cloud Sync & Backup"
+          }
         >
           {syncStatus === "offline" ? (
             <CloudOff className="w-3 h-3" />
@@ -225,7 +234,7 @@ export function BreadcrumbBar({
         <button
           type="button"
           onClick={onOpenImport}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-opacity hover:opacity-90"
+          className="pressable flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-opacity hover:opacity-90"
           style={{
             backgroundColor: "var(--color-accent-primary)",
             color: "var(--color-text-on-accent)",
@@ -241,10 +250,27 @@ export function BreadcrumbBar({
           </kbd>
         </button>
 
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            className="pressable p-1.5 rounded-md border transition-colors hover:brightness-110"
+            style={{
+              backgroundColor: "var(--color-bg-surface)",
+              borderColor: "var(--color-border-subtle)",
+              color: "var(--color-text-secondary)",
+            }}
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleTheme}
-          className="p-1.5 rounded-md border transition-colors hover:brightness-110"
+          className="pressable p-1.5 rounded-md border transition-colors hover:brightness-110"
           style={{
             backgroundColor: "var(--color-bg-surface)",
             borderColor: "var(--color-border-subtle)",
@@ -258,7 +284,7 @@ export function BreadcrumbBar({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="p-1.5 rounded-md border transition-colors hover:brightness-110"
+          className="pressable p-1.5 rounded-md border transition-colors hover:brightness-110"
           style={{
             backgroundColor: "var(--color-bg-surface)",
             borderColor: "var(--color-border-subtle)",
@@ -267,25 +293,6 @@ export function BreadcrumbBar({
           title="AI Model & API Settings"
         >
           <Settings className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleFullscreen}
-          className="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-mono transition-colors hover:brightness-110"
-          style={{
-            backgroundColor: "var(--color-bg-surface)",
-            borderColor: "var(--color-border-subtle)",
-            color: "var(--color-text-secondary)",
-          }}
-          title="Toggle Borderless Fullscreen (F11)"
-        >
-          {isFullscreen ? (
-            <Minimize2 className="w-3 h-3" />
-          ) : (
-            <Maximize2 className="w-3 h-3" />
-          )}
-          <span>F11</span>
         </button>
       </div>
     </header>

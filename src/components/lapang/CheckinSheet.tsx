@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, RefreshCw, X } from "lucide-react";
+import { useModalPresence } from "../../lib/useAnimatedPresence";
 import { COURSE_COLORS } from "../../lib/lapang/courseColors";
 import {
   addDays,
@@ -112,19 +113,21 @@ export function CheckinSheet({
     }
   };
 
-  if (!open || shown.length === 0) return null;
+  const { mounted, closing } = useModalPresence(open && shown.length > 0, 180);
+
+  if (!mounted || shown.length === 0) return null;
 
   const doneCount = shown.filter((m) => choices[m.sessionId] === "done").length;
   const moveCount = shown.length - doneCount;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#10231A]/30"
+      className={`${closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#10231A]/30`}
       role="dialog"
       aria-modal="true"
       aria-label="Quick check-in"
     >
-      <div className="w-full max-w-[440px] max-h-[85dvh] flex flex-col rounded-t-[24px] md:rounded-2xl border border-line-strong bg-canvas overflow-hidden">
+      <div className={`${closing ? "anim-modal-responsive-out" : "anim-modal-responsive"} w-full max-w-[440px] max-h-[85dvh] flex flex-col rounded-t-[24px] md:rounded-2xl border border-line-strong bg-canvas overflow-hidden`}>
         {/* Drag handle on mobile */}
         <div className="pt-2.5 pb-1 flex justify-center md:hidden">
           <div className="w-9 h-1 rounded-full bg-line-strong" />

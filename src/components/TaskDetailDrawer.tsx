@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AudioWaveform, Clock, Play, X } from "lucide-react";
+import { useAnimatedPresence, useModalPresence } from "../lib/useAnimatedPresence";
 import type { Column, Priority, Task } from "../types";
 
 interface TaskDetailDrawerProps {
@@ -37,6 +38,10 @@ export function TaskDetailDrawer({
   const [notes, setNotes] = useState("");
   const [columnId, setColumnId] = useState("");
   const [estimatedMinutes, setEstimatedMinutes] = useState(45);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const { mounted, closing, presentValue: activeTask } = useAnimatedPresence(task, 170);
+  const confirmPresence = useModalPresence(confirmDelete, 140);
 
   useEffect(() => {
     if (task) {
@@ -46,15 +51,21 @@ export function TaskDetailDrawer({
       setNotes(task.notes ?? "");
       setColumnId(task.column_id);
       setEstimatedMinutes(task.estimated_minutes || 45);
+      setConfirmDelete(false);
     }
   }, [task]);
 
-  if (!task) return null;
+  if (!mounted || !activeTask) return null;
+
+  const endTimeLabel = new Date(Date.now() + estimatedMinutes * 60_000).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
 
   const handleSave = async () => {
     if (!title.trim()) return;
     await onSave({
-      id: task.id,
+      id: activeTask.id,
       title: title.trim(),
       priority,
       dueDate: dueDate.trim() || null,
@@ -66,20 +77,23 @@ export function TaskDetailDrawer({
   };
 
   return (
-    <div className="fixed inset-0 top-11 z-30 flex justify-end">
+    <div className={`fixed inset-0 top-0 md:top-11 z-40 flex items-end md:items-stretch md:justify-end ${closing ? "pointer-events-none" : ""}`}>
       <div
-        className="flex-1 h-full"
+        className={`${closing ? "anim-backdrop-out" : "anim-backdrop"} fixed inset-0 md:static md:flex-1 h-full`}
         style={{ backgroundColor: "rgba(5, 7, 10, 0.45)" }}
         onClick={onClose}
       />
 
       <aside
-        className="w-[380px] h-full flex flex-col border-l shadow-overlay p-4.5 gap-4 overflow-y-auto"
+        className={`${closing ? "anim-drawer-right-out" : "anim-drawer-right"} relative z-10 w-full md:w-[400px] max-h-[88dvh] md:max-h-none md:h-full flex flex-col rounded-t-[24px] md:rounded-none border-t md:border-t-0 md:border-l shadow-overlay p-5 md:p-6 gap-4 overflow-y-auto`}
         style={{
-          backgroundColor: "var(--color-bg-chrome)",
+          backgroundColor: "var(--color-bg-surface)",
           borderColor: "var(--color-border-default)",
         }}
       >
+        <div className="flex justify-center md:hidden -mt-1">
+          <div className="w-9 h-1 rounded-full bg-line-strong" />
+        </div>
         <div className="flex items-center justify-between">
           <span className="text-sm font-semibold" style={{ color: "var(--color-text-secondary)" }}>
             Task Details
@@ -193,16 +207,21 @@ export function TaskDetailDrawer({
               Assignment
             </div>
             <div className="text-xs font-medium truncate" style={{ color: "var(--color-text-primary)" }}>
-              {task.origin_path || assignmentName}
+              {activeTask.origin_path || assignmentName}
             </div>
           </div>
         </div>
 
-        {/* Estimated Time Chips */}
+        {/* Estimated Time Chips + Parkinson Timebox Cue */}
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-            <Clock className="w-3.5 h-3.5" />
-            <span>Estimated Study Time</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
+              <Clock className="w-3.5 h-3.5" />
+              <span>Estimated Study Time</span>
+            </div>
+            <span className="px-2 py-0.5 rounded-md bg-teal-soft font-mono text-[10px] font-bold text-teal-dark">
+              Ends at {endTimeLabel}
+            </span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {EST_MINUTE_CHIPS.map((m) => {
@@ -227,7 +246,7 @@ export function TaskDetailDrawer({
         </div>
 
         {/* Lecture Audio Source Card */}
-        {(task.source_timestamp || task.source_quote) && (
+        {(activeTask.source_timestamp || activeTask.source_quote) && (
           <div
             className="p-3 rounded-lg space-y-1.5"
             style={{ backgroundColor: "var(--color-status-audio-bg)" }}
@@ -238,13 +257,13 @@ export function TaskDetailDrawer({
             >
               <AudioWaveform className="w-3.5 h-3.5" />
               <span>
-                {task.source_file || "Lecture Audio"}
-                {task.source_timestamp ? ` · ${task.source_timestamp}` : ""}
+                {activeTask.source_file || "Lecture Audio"}
+                {activeTask.source_timestamp ? ` · ${activeTask.source_timestamp}` : ""}
               </span>
             </div>
-            {task.source_quote && (
+            {activeTask.source_quote && (
               <p className="text-xs leading-relaxed" style={{ color: "var(--color-text-primary)" }}>
-                “{task.source_quote}”
+                “{activeTask.source_quote}”
               </p>
             )}
           </div>
@@ -268,14 +287,39 @@ export function TaskDetailDrawer({
           />
         </div>
 
+        {/* 2-Step Inline Safe Delete Confirmation */}
+        {confirmPresence.mounted && (
+          <div
+            className={`${confirmPresence.closing ? "anim-popover-out pointer-events-none" : "anim-popover"} p-3 rounded-xl bg-danger-bg border border-danger-border flex items-center justify-between gap-2`}
+          >
+            <span className="text-xs font-semibold text-danger-ink">Delete this task?</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="px-2.5 py-1 rounded-lg border border-line bg-surface text-xs font-medium text-ink-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onDelete(activeTask.id);
+                  onClose();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-danger text-white text-xs font-bold"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Footer */}
         <div className="flex items-center justify-between pt-2">
           <button
             type="button"
-            onClick={async () => {
-              await onDelete(task.id);
-              onClose();
-            }}
+            onClick={() => setConfirmDelete(true)}
             className="text-xs font-medium hover:underline"
             style={{ color: "var(--color-status-high-text)" }}
           >
@@ -287,7 +331,7 @@ export function TaskDetailDrawer({
               <button
                 type="button"
                 onClick={() => {
-                  onStartFocus({ ...task, estimated_minutes: estimatedMinutes });
+                  onStartFocus({ ...activeTask, estimated_minutes: estimatedMinutes });
                   onClose();
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors"

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  ChevronDown,
   ChevronRight,
   Folder,
   FolderOpen,
@@ -8,6 +7,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useModalPresence } from "../lib/useAnimatedPresence";
 import type { FolderKind, FolderNode } from "../types";
 
 interface FolderDrawerProps {
@@ -35,6 +35,9 @@ export function FolderDrawer({
     kind: FolderKind;
   } | null>(null);
   const [newName, setNewName] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const { mounted, closing } = useModalPresence(open, 170);
 
   useEffect(() => {
     const next: Record<string, boolean> = {};
@@ -47,7 +50,7 @@ export function FolderDrawer({
     setExpanded((prev) => ({ ...next, ...prev }));
   }, [tree]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const submitCreate = async () => {
     if (!creatingFor || !newName.trim()) return;
@@ -85,11 +88,9 @@ export function FolderDrawer({
               className="p-0.5 rounded hover:brightness-125"
               style={{ color: "var(--color-text-muted)" }}
             >
-              {isExpanded ? (
-                <ChevronDown className="w-3 h-3" />
-              ) : (
-                <ChevronRight className="w-3 h-3" />
-              )}
+              <ChevronRight
+                className={`w-3 h-3 transition-transform duration-150 ${isExpanded ? "rotate-90" : ""}`}
+              />
             </button>
           ) : (
             <span className="w-4 shrink-0" />
@@ -117,34 +118,62 @@ export function FolderDrawer({
             {node.name}
           </span>
 
-          <div className="hidden group-hover:flex items-center gap-1">
-            {node.kind !== "assignment" && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpanded((p) => ({ ...p, [node.id]: true }));
-                  setCreatingFor({ parentId: node.id, kind: childKind });
-                }}
-                className="p-0.5 rounded"
-                style={{ color: "var(--color-text-secondary)" }}
-                title={`Add ${childKind}`}
-              >
-                <Plus className="w-3 h-3" />
-              </button>
+          <div className={`${confirmDeleteId === node.id ? "flex" : "hidden group-hover:flex"} items-center gap-1`}>
+            {confirmDeleteId === node.id ? (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDeleteId(null);
+                  }}
+                  className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-line bg-surface text-ink-secondary"
+                >
+                  No
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDeleteId(null);
+                    void onDeleteFolder(node.id);
+                  }}
+                  className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-danger text-white"
+                >
+                  Delete
+                </button>
+              </>
+            ) : (
+              <>
+                {node.kind !== "assignment" && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpanded((p) => ({ ...p, [node.id]: true }));
+                      setCreatingFor({ parentId: node.id, kind: childKind });
+                    }}
+                    className="p-0.5 rounded"
+                    style={{ color: "var(--color-text-secondary)" }}
+                    title={`Add ${childKind}`}
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDeleteId(node.id);
+                  }}
+                  className="p-0.5 rounded"
+                  style={{ color: "var(--color-status-high-text)" }}
+                  title="Delete folder"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteFolder(node.id);
-              }}
-              className="p-0.5 rounded"
-              style={{ color: "var(--color-status-high-text)" }}
-              title="Delete folder"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
           </div>
 
           <span
@@ -187,9 +216,9 @@ export function FolderDrawer({
   };
 
   return (
-    <div className="fixed inset-0 top-11 z-30 flex">
+    <div className={`fixed inset-0 top-11 z-30 flex ${closing ? "pointer-events-none" : ""}`}>
       <div
-        className="w-[280px] h-full flex flex-col border-r shadow-overlay"
+        className={`${closing ? "anim-drawer-left-out" : "anim-drawer-left"} w-[280px] h-full flex flex-col border-r shadow-overlay`}
         style={{
           backgroundColor: "var(--color-bg-chrome)",
           borderColor: "var(--color-border-default)",
@@ -291,7 +320,7 @@ export function FolderDrawer({
       </div>
 
       <div
-        className="flex-1 h-full"
+        className={`${closing ? "anim-backdrop-out" : "anim-backdrop"} flex-1 h-full`}
         style={{ backgroundColor: "rgba(5, 7, 10, 0.55)" }}
         onClick={onClose}
       />

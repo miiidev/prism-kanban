@@ -109,7 +109,7 @@ export function FolderGridView({
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h1 className="text-lg font-semibold" style={{ color: "var(--color-text-primary)" }}>
-            {activeFolder ? `${activeFolder.name} — ${labelPlural} (${items.length})` : `Courses (${items.length})`}
+            {activeFolder ? `${activeFolder.name} / ${labelPlural} (${items.length})` : `Courses (${items.length})`}
           </h1>
 
           <div className="flex items-center gap-2">
@@ -153,7 +153,7 @@ export function FolderGridView({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectFolder(item.id)}
-                className="text-left p-4 rounded-lg border flex flex-col gap-3 transition-colors hover:border-[var(--color-border-strong)]"
+                className="card-interactive pressable text-left p-4 rounded-lg border flex flex-col gap-3 hover:border-[var(--color-border-strong)]"
                 style={{
                   backgroundColor: "var(--color-bg-surface)",
                   borderColor: "var(--color-border-subtle)",
@@ -270,7 +270,7 @@ export function FolderGridView({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : items.length === 0 ? (
             <button
               type="button"
               onClick={() => setCreating(true)}
@@ -283,7 +283,7 @@ export function FolderGridView({
               <Plus className="w-4 h-4" />
               <span className="text-xs font-medium">Add {labelSingular}</span>
             </button>
-          )}
+          ) : null}
         </div>
       </section>
     </div>

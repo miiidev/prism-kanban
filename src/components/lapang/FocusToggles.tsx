@@ -51,6 +51,12 @@ export function FocusToggles() {
                 : "border-line bg-surface text-ink-subtle"
             }`}
           >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                on ? "bg-teal" : "border border-line-strong bg-transparent"
+              }`}
+            />
             <Icon className="h-3.5 w-3.5" />
             <span>{label}</span>
           </button>

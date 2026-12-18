@@ -47,45 +47,44 @@ function priorityColors(priority: Priority) {
   };
 }
 
-export function TaskCard({
+function TaskCardBody({
   task,
   isDone,
   showOrigin = false,
+  isDragging = false,
+  isOverlay = false,
+  editing,
+  draftTitle,
+  onDraftTitleChange,
+  onStartEdit,
+  onCommitRename,
+  onCancelRename,
   onSelect,
   onToggleDone,
   onCyclePriority,
-  onRename,
   onStartFocus,
-}: TaskCardProps) {
-  const [editing, setEditing] = useState(false);
-  const [draftTitle, setDraftTitle] = useState(task.title);
-
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: task.id,
-    data: { type: "task", task },
-  });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.45 : 1,
-  };
-
+}: {
+  task: Task;
+  isDone: boolean;
+  showOrigin?: boolean;
+  isDragging?: boolean;
+  isOverlay?: boolean;
+  editing: boolean;
+  draftTitle: string;
+  onDraftTitleChange: (next: string) => void;
+  onStartEdit: () => void;
+  onCommitRename: () => void;
+  onCancelRename: () => void;
+  onSelect: (task: Task) => void;
+  onToggleDone: (task: Task) => void;
+  onCyclePriority: (task: Task) => void;
+  onStartFocus?: (task: Task) => void;
+}) {
   const pCol = priorityColors(task.priority);
   const dueStr = formatShortDate(task.due_date);
 
-  const commitRename = () => {
-    setEditing(false);
-    const trimmed = draftTitle.trim();
-    if (trimmed && trimmed !== task.title) {
-      onRename(task, trimmed);
-    } else {
-      setDraftTitle(task.title);
-    }
-  };
-
   return (
-    <div ref={setNodeRef} style={style} {...attributes} {...listeners} className="space-y-1">
+    <div className="space-y-1">
       {showOrigin && task.origin_path && (
         <div
           className="text-[11px] font-mono truncate px-0.5"
@@ -97,12 +96,20 @@ export function TaskCard({
 
       <div
         onClick={() => {
-          if (!editing) onSelect(task);
+          if (!editing && !isOverlay) onSelect(task);
         }}
-        className="p-3 rounded-lg border cursor-pointer transition-colors hover:border-[var(--color-border-strong)]"
+        className={`p-3 rounded-lg border transition-[opacity,border-color,color] duration-200 ${
+          isOverlay
+            ? "cursor-grabbing shadow-overlay ring-1 ring-teal/40"
+            : isDragging
+            ? "cursor-grabbing border-dashed"
+            : "cursor-grab active:cursor-grabbing hover:border-[var(--color-border-strong)]"
+        } ${isDone && !isOverlay ? "opacity-65" : ""}`}
         style={{
           backgroundColor: "var(--color-bg-surface)",
-          borderColor: "var(--color-border-subtle)",
+          borderColor: isDragging
+            ? "var(--color-border-accent)"
+            : "var(--color-border-subtle)",
         }}
       >
         {/* Top Row */}
@@ -112,7 +119,7 @@ export function TaskCard({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              onToggleDone(task);
+              if (!isOverlay) onToggleDone(task);
             }}
             className="mt-0.5 shrink-0 transition-transform hover:scale-110"
             title={isDone ? "Move to To Do" : "Mark Done"}
@@ -124,20 +131,17 @@ export function TaskCard({
             )}
           </button>
 
-          {editing ? (
+          {editing && !isOverlay ? (
             <input
               autoFocus
               value={draftTitle}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              onBlur={commitRename}
+              onChange={(e) => onDraftTitleChange(e.target.value)}
+              onBlur={onCommitRename}
               onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename();
-                if (e.key === "Escape") {
-                  setDraftTitle(task.title);
-                  setEditing(false);
-                }
+                if (e.key === "Enter") onCommitRename();
+                if (e.key === "Escape") onCancelRename();
               }}
               className="flex-1 text-[13px] font-medium bg-transparent border-b outline-none"
               style={{
@@ -148,11 +152,13 @@ export function TaskCard({
           ) : (
             <span
               onDoubleClick={(e) => {
+                if (isOverlay) return;
                 e.stopPropagation();
-                setDraftTitle(task.title);
-                setEditing(true);
+                onStartEdit();
               }}
-              className="flex-1 text-[13px] font-medium leading-[18px] break-words"
+              className={`flex-1 text-[13px] font-medium leading-[18px] break-words ${
+                isDone ? "line-through" : ""
+              }`}
               style={{
                 color: isDone ? "var(--color-text-muted)" : "var(--color-text-primary)",
               }}
@@ -169,9 +175,9 @@ export function TaskCard({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              onCyclePriority(task);
+              if (!isOverlay) onCyclePriority(task);
             }}
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium transition-opacity hover:opacity-85"
+            className="pressable inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium transition-opacity hover:opacity-85"
             style={{ backgroundColor: pCol.bg, color: pCol.text }}
             title="Click to cycle priority"
           >
@@ -219,9 +225,9 @@ export function TaskCard({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                onStartFocus(task);
+                if (!isOverlay) onStartFocus(task);
               }}
-              className="p-1 rounded transition-colors hover:brightness-110"
+              className="pressable p-1 rounded transition-colors hover:brightness-110"
               style={{
                 backgroundColor: "var(--color-accent-subtle)",
                 color: "var(--color-accent-text)",
@@ -233,6 +239,96 @@ export function TaskCard({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+export function TaskCardOverlay({
+  task,
+  isDone,
+  showOrigin = false,
+}: {
+  task: Task;
+  isDone: boolean;
+  showOrigin?: boolean;
+}) {
+  return (
+    <TaskCardBody
+      task={task}
+      isDone={isDone}
+      showOrigin={showOrigin}
+      isOverlay
+      editing={false}
+      draftTitle={task.title}
+      onDraftTitleChange={() => {}}
+      onStartEdit={() => {}}
+      onCommitRename={() => {}}
+      onCancelRename={() => {}}
+      onSelect={() => {}}
+      onToggleDone={() => {}}
+      onCyclePriority={() => {}}
+    />
+  );
+}
+
+export function TaskCard({
+  task,
+  isDone,
+  showOrigin = false,
+  onSelect,
+  onToggleDone,
+  onCyclePriority,
+  onRename,
+  onStartFocus,
+}: TaskCardProps) {
+  const [editing, setEditing] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(task.title);
+
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task.id,
+    data: { type: "task", task },
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.3 : 1,
+  };
+
+  const commitRename = () => {
+    setEditing(false);
+    const trimmed = draftTitle.trim();
+    if (trimmed && trimmed !== task.title) {
+      onRename(task, trimmed);
+    } else {
+      setDraftTitle(task.title);
+    }
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
+      <TaskCardBody
+        task={task}
+        isDone={isDone}
+        showOrigin={showOrigin}
+        isDragging={isDragging}
+        editing={editing}
+        draftTitle={draftTitle}
+        onDraftTitleChange={setDraftTitle}
+        onStartEdit={() => {
+          setDraftTitle(task.title);
+          setEditing(true);
+        }}
+        onCommitRename={commitRename}
+        onCancelRename={() => {
+          setDraftTitle(task.title);
+          setEditing(false);
+        }}
+        onSelect={onSelect}
+        onToggleDone={onToggleDone}
+        onCyclePriority={onCyclePriority}
+        onStartFocus={onStartFocus}
+      />
     </div>
   );
 }

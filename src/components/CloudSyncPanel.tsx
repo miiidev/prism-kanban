@@ -17,9 +17,10 @@ interface CloudSyncPanelProps {
   sync: CloudSyncState;
   onWorkspaceImported: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideAuthCard?: boolean;
 }
 
-export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSyncPanelProps) {
+export function CloudSyncPanel({ sync, onWorkspaceImported, onToast, hideAuthCard = false }: CloudSyncPanelProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isSignUp, setIsSignUp] = useState(false);
@@ -34,12 +35,11 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
     try {
       if (isSignUp) {
         await sync.signUpEmail(email, password);
-        onToast("Account created & signed in");
+        onToast("Account created & auto-sync active");
       } else {
         await sync.signInEmail(email, password);
-        onToast("Signed in to Firebase Sync");
+        onToast("Signed in · real-time sync active");
       }
-      await sync.syncNow();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -70,7 +70,6 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
       }
       await api.importWorkspaceJson(parsed);
       await onWorkspaceImported();
-      await sync.pushNow();
       onToast(`Imported ${parsed.folders.length} folders & ${parsed.tasks.length} tasks`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
@@ -90,7 +89,6 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
         await api.commitExtractedBrief(drafts);
       }
       await onWorkspaceImported();
-      await sync.pushNow();
       onToast(`Imported ${drafts.length} Lapang plan(s)${timetable ? " + timetable" : ""}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
@@ -99,34 +97,36 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
 
   return (
     <div className="space-y-4">
-      {/* Firebase Cloud Sync */}
-      <div
-        className="p-4 rounded-xl border space-y-3"
-        style={{
-          backgroundColor: "var(--color-bg-chrome)",
-          borderColor: "var(--color-border-subtle)",
-        }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {sync.status === "offline" ? (
-              <CloudOff className="w-4 h-4" style={{ color: "var(--color-text-muted)" }} />
-            ) : (
-              <Cloud className="w-4 h-4" style={{ color: "var(--color-accent-text)" }} />
-            )}
-            <div>
-              <div className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
-                Firebase Cross-Device Sync
+      {!hideAuthCard && (
+        <>
+          {/* Firebase Cloud Sync */}
+          <div
+            className="p-4 rounded-xl border space-y-3"
+            style={{
+              backgroundColor: "var(--color-bg-chrome)",
+              borderColor: "var(--color-border-subtle)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {sync.status === "offline" ? (
+                  <CloudOff className="w-4 h-4" style={{ color: "var(--color-text-muted)" }} />
+                ) : (
+                  <Cloud className="w-4 h-4" style={{ color: "var(--color-accent-text)" }} />
+                )}
+                <div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>
+                    Firebase Cross-Device Sync
+                  </div>
+                  <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                    {sync.configured
+                      ? sync.user
+                        ? `Signed in as ${sync.user.email ?? sync.user.uid}`
+                        : "Configured · Sign in to sync across PC & phone"
+                      : "Local-first mode (add VITE_FIREBASE_* env vars to enable cloud sync)"}
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-                {sync.configured
-                  ? sync.user
-                    ? `Signed in as ${sync.user.email ?? sync.user.uid}`
-                    : "Configured — sign in to sync across PC & phone"
-                  : "Local-first mode (add VITE_FIREBASE_* env vars to enable cloud sync)"}
-              </div>
-            </div>
-          </div>
 
           <span
             className="px-2 py-0.5 rounded-full text-[11px] font-medium"
@@ -199,8 +199,7 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
                   setAuthError(null);
                   try {
                     await sync.signInGoogle();
-                    await sync.syncNow();
-                    onToast("Signed in with Google");
+                    onToast("Signed in with Google · real-time sync active");
                   } catch (e) {
                     setAuthError(e instanceof Error ? e.message : String(e));
                   } finally {
@@ -231,23 +230,47 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
 
         {sync.configured && sync.user && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-              {sync.lastSyncedAt
-                ? `Last synced ${new Date(sync.lastSyncedAt).toLocaleTimeString()}`
-                : "Ready to sync"}
+            <div
+              className="text-[11px]"
+              style={{
+                color:
+                  sync.status === "error"
+                    ? "var(--color-status-high-text)"
+                    : "var(--color-text-muted)",
+              }}
+            >
+              {sync.status === "syncing"
+                ? "Syncing changes..."
+                : sync.status === "offline"
+                ? "Offline · will auto-sync when online"
+                : sync.status === "error"
+                ? sync.error ?? "Sync error"
+                : sync.lastSyncedAt
+                ? `Live auto-sync · synced ${new Date(sync.lastSyncedAt).toLocaleTimeString()}`
+                : "Live auto-sync active"}
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => sync.syncNow()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold"
-                style={{
-                  backgroundColor: "var(--color-accent-primary)",
-                  color: "var(--color-text-on-accent)",
-                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  sync.status === "error" ? "" : "border"
+                }`}
+                style={
+                  sync.status === "error"
+                    ? {
+                        backgroundColor: "var(--color-accent-primary)",
+                        color: "var(--color-text-on-accent)",
+                      }
+                    : {
+                        backgroundColor: "var(--color-bg-surface)",
+                        borderColor: "var(--color-border-subtle)",
+                        color: "var(--color-text-secondary)",
+                      }
+                }
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${sync.status === "syncing" ? "animate-spin" : ""}`} />
-                <span>Sync Now</span>
+                <span>{sync.status === "error" ? "Retry sync" : "Refresh"}</span>
               </button>
               <button
                 type="button"
@@ -267,20 +290,22 @@ export function CloudSyncPanel({ sync, onWorkspaceImported, onToast }: CloudSync
         )}
       </div>
 
-      {/* Device-only BYOK guarantee */}
-      <div
-        className="p-3 rounded-lg border flex items-start gap-2.5 text-xs"
-        style={{
-          backgroundColor: "var(--color-accent-subtle)",
-          borderColor: "var(--color-border-accent)",
-          color: "var(--color-accent-text)",
-        }}
-      >
-        <Shield className="w-4 h-4 shrink-0 mt-0.5" />
-        <span>
-          <strong>Device-only API Keys:</strong> Your Gemini/OpenAI/Anthropic keys stay strictly on this device and are never uploaded to Firestore or included in JSON backups.
-        </span>
-      </div>
+          {/* Device-only BYOK guarantee */}
+          <div
+            className="p-3 rounded-lg border flex items-start gap-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--color-accent-subtle)",
+              borderColor: "var(--color-border-accent)",
+              color: "var(--color-accent-text)",
+            }}
+          >
+            <Shield className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Device-only API Keys:</strong> Your Gemini/OpenAI/Anthropic keys stay strictly on this device and are never uploaded to Firestore or included in JSON backups.
+            </span>
+          </div>
+        </>
+      )}
 
       {/* JSON Backup & Lapang Import */}
       <div

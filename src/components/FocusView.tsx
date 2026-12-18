@@ -17,7 +17,8 @@ interface FocusViewProps {
   session?: ScheduledSession;
   courseLabel?: string | null;
   upNextTitle?: string | null;
-  onComplete: (task: Task, session?: ScheduledSession) => Promise<void>;
+  closing?: boolean;
+  onComplete: (task: Task, session?: ScheduledSession) => Promise<{ doneCount: number; totalCount: number } | void>;
   onReschedule?: (session: ScheduledSession) => Promise<void>;
   onClose: () => void;
 }
@@ -57,6 +58,7 @@ export function FocusView({
   session,
   courseLabel,
   upNextTitle,
+  closing = false,
   onComplete,
   onReschedule,
   onClose,
@@ -67,6 +69,11 @@ export function FocusView({
   const [remainingSec, setRemainingSec] = useState(initialSec);
   const [running, setRunning] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [completedSummary, setCompletedSummary] = useState<{
+    minutesFocused: number;
+    doneCount: number;
+    totalCount: number;
+  } | null>(null);
   const finishedAlertRef = useRef(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
@@ -137,10 +144,40 @@ export function FocusView({
     setRunning(true);
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (completedSummary) {
+        if (e.key === "Escape" || e.key === "Enter") {
+          e.preventDefault();
+          onClose();
+        }
+        return;
+      }
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === " " && !busy) {
+        e.preventDefault();
+        setRunning((r) => !r);
+      } else if ((e.key === "+" || e.key === "=") && !busy) {
+        e.preventDefault();
+        handleAdd15();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, completedSummary, onClose]);
+
   const handleComplete = async () => {
     setBusy(true);
     try {
-      await onComplete(task, session);
+      const res = await onComplete(task, session);
+      const elapsedMin = Math.max(1, Math.round((totalSec - remainingSec) / 60)) || Math.max(15, task.estimated_minutes || 45);
+      setCompletedSummary({
+        minutesFocused: elapsedMin,
+        doneCount: res?.doneCount ?? 1,
+        totalCount: res?.totalCount ?? 1,
+      });
     } finally {
       setBusy(false);
     }
@@ -158,9 +195,64 @@ export function FocusView({
 
   const plannedMins = Math.max(15, task.estimated_minutes || 45);
   const badgeLabel = courseLabel?.trim() || "Focus block";
+  const endsAtLabel = new Date(Date.now() + remainingSec * 1000).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+  if (completedSummary) {
+    const pct =
+      completedSummary.totalCount > 0
+        ? Math.round((completedSummary.doneCount / completedSummary.totalCount) * 100)
+        : 100;
+    return (
+      <div className={`${closing ? "anim-focus-out pointer-events-none" : "anim-focus-enter"} fixed inset-0 z-50 flex flex-col items-center justify-between bg-canvas text-ink px-6 pt-safe pb-safe overflow-y-auto`}>
+        <div className="w-full max-w-[420px] my-auto py-8 flex flex-col items-center text-center space-y-5">
+          <div className="anim-celebrate-badge w-24 h-24 rounded-full bg-teal text-white flex items-center justify-center shadow-overlay">
+            <Check className="w-11 h-11 stroke-[2.75]" />
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-extrabold tracking-[-0.02em] text-ink">
+              {completedSummary.minutesFocused}m focused! Nice work.
+            </h1>
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              Completed: {task.title}
+            </p>
+          </div>
+
+          <div className="w-full p-4 rounded-2xl border border-line bg-surface space-y-2.5 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-mono font-bold text-teal-dark">
+              <span className="truncate">{badgeLabel}</span>
+              <span>
+                {completedSummary.doneCount}/{completedSummary.totalCount} done ({pct}%)
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
+              <div
+                className="h-full rounded-full bg-teal transition-all duration-500"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="inline-flex items-center px-3 py-1 rounded-full bg-teal-soft text-teal-dark text-xs font-semibold">
+              Guilt-free lapang unlocked
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="pressable w-full min-h-[48px] rounded-xl bg-teal text-on-brand text-sm font-bold hover:bg-teal-hover"
+          >
+            Back to Workspace
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between bg-canvas text-ink px-4 pt-safe pb-safe overflow-y-auto">
+    <div className={`${closing ? "anim-focus-out pointer-events-none" : "anim-focus-enter"} fixed inset-0 z-50 flex flex-col justify-between bg-canvas text-ink px-4 pt-safe pb-safe overflow-y-auto`}>
       {/* Top Bar */}
       <header className="w-full max-w-[460px] mx-auto pt-4 flex items-center justify-between">
         <span className="inline-flex items-center px-3 min-h-[30px] rounded-full border border-teal bg-teal-soft text-[11px] font-bold text-teal-dark truncate max-w-[240px]">
@@ -184,10 +276,15 @@ export function FocusView({
           <h1 className="text-[19px] md:text-[22px] font-bold tracking-[-0.02em] leading-snug text-ink text-balance">
             {task.title}
           </h1>
-          <div className="text-[11px] font-mono text-ink-subtle">
-            {session
-              ? `Planned ${plannedMins}m · ${formatDisplayTime(session.start_time)} - ${formatDisplayTime(session.end_time)}`
-              : `Planned ${plannedMins}m focus block`}
+          <div className="flex items-center justify-center gap-2 text-[11px] font-mono text-ink-subtle flex-wrap">
+            <span>
+              {session
+                ? `Planned ${plannedMins}m · ${formatDisplayTime(session.start_time)} - ${formatDisplayTime(session.end_time)}`
+                : `Planned ${plannedMins}m focus block`}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-teal-soft text-teal-dark font-bold">
+              Ends at {endsAtLabel}
+            </span>
           </div>
         </div>
 

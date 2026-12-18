@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Plus,
   Trash2,
+  Upload,
   Wand2,
   X,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import { parseTimetableIcs } from "../lib/lapang/timetable/parseIcs";
 import { parseTimetablePortalInput, SAMPLE_PORTAL_PASTE } from "../lib/lapang/timetable/parseText";
 import type { ParsedTimetableClass } from "../lib/lapang/timetable/types";
 import { visibleGridDays } from "../lib/lapang/timetable/weeklyGrid";
+import { useModalPresence } from "../lib/useAnimatedPresence";
 import type { AiSettingsView } from "../types";
 import { AiKeySwitcher } from "./AiKeySwitcher";
 import { EditModeBanner, EditScheduleButton, useScheduleEditMode } from "./lapang/EditMode";
@@ -65,6 +67,15 @@ export function TimetableView({
   const [modalEnd, setModalEnd] = useState("12:00");
   const [modalVenue, setModalVenue] = useState("");
   const [modalColor, setModalColor] = useState<CourseColorKey>("teal");
+  const [confirmDeleteClass, setConfirmDeleteClass] = useState(false);
+
+  // On-demand overlays (Import Timetable & Study Rules)
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+
+  const importModalPresence = useModalPresence(importModalOpen, 170);
+  const rulesModalPresence = useModalPresence(rulesModalOpen, 170);
+  const addModalPresence = useModalPresence(addModalOpen, 165);
 
   // 2-Tier Importer state
   const [importTab, setImportTab] = useState<"paste" | "ics" | "screenshot">("paste");
@@ -76,8 +87,10 @@ export function TimetableView({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setDraft(timetable);
-  }, [timetable]);
+    if (addModalOpen) setConfirmDeleteClass(false);
+  }, [addModalOpen, editingClass]);
+
+  const isDirty = JSON.stringify(draft) !== JSON.stringify(timetable);
 
   const today = getTodayMY();
 
@@ -93,6 +106,7 @@ export function TimetableView({
 
   const openAddModal = (day: WeekdayIndex = 0) => {
     setEditingClass(null);
+    setConfirmDeleteClass(false);
     setModalName("");
     setModalDay(day);
     setModalStart("10:00");
@@ -265,21 +279,39 @@ export function TimetableView({
             />
             <button
               type="button"
-              onClick={() => openAddModal(0)}
-              className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink hover:bg-muted"
+              onClick={() => setRulesModalOpen(true)}
+              className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:text-ink hover:bg-muted"
             >
-              <Plus className="h-3.5 w-3.5 text-teal-dark" />
-              <span>Add Class</span>
+              <CalendarClock className="h-3.5 w-3.5 text-teal-dark" />
+              <span>Rules</span>
             </button>
             <button
               type="button"
-              onClick={() => saveAndReshuffle()}
-              disabled={saving}
-              className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] bg-teal px-3.5 py-1.5 text-xs font-bold text-on-brand hover:bg-teal-hover disabled:opacity-60"
+              onClick={() => setImportModalOpen(true)}
+              className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:text-ink hover:bg-muted"
             >
-              <Check className="h-3.5 w-3.5" />
-              <span>{saving ? "Saving..." : "Save & Reshuffle"}</span>
+              <Upload className="h-3.5 w-3.5 text-teal-dark" />
+              <span>Import</span>
             </button>
+            <button
+              type="button"
+              onClick={() => openAddModal(0)}
+              className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] bg-teal px-3.5 py-1.5 text-xs font-bold text-on-brand hover:bg-teal-hover"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Class</span>
+            </button>
+            {(isDirty || saving) && (
+              <button
+                type="button"
+                onClick={() => saveAndReshuffle()}
+                disabled={saving}
+                className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] border border-teal bg-teal-soft px-3.5 py-1.5 text-xs font-bold text-teal-dark hover:brightness-95 disabled:opacity-60"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{saving ? "Saving..." : "Save & Reshuffle"}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -352,12 +384,37 @@ export function TimetableView({
           )}
         </section>
 
-        {/* 2-Tier Importer + Study Boundaries */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* 2-Tier Importer */}
-          <div className="p-4 rounded-2xl border border-line bg-surface space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink">2-Tier Timetable Importer</span>
+        {/* On-Demand Timetable Import Modal */}
+        {importModalPresence.mounted && (
+          <div
+            className={`${importModalPresence.closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4`}
+            style={{ backgroundColor: "var(--scrim, rgba(5,7,10,0.55))" }}
+            onClick={() => setImportModalOpen(false)}
+          >
+            <div
+              className={`${importModalPresence.closing ? "anim-modal-responsive-out" : "anim-modal-responsive"} w-full max-w-lg max-h-[88dvh] overflow-y-auto rounded-t-[24px] md:rounded-2xl border border-line bg-surface p-5 md:p-6 space-y-4 shadow-modal`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-center md:hidden -mt-1">
+                <div className="w-9 h-1 rounded-full bg-line-strong" />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-ink">Import Timetable</h2>
+                  <p className="text-xs text-ink-secondary">
+                    Paste portal text, upload .ics, or extract from a screenshot.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(false)}
+                  className="p-1.5 rounded-lg text-ink-subtle hover:text-ink"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
               <SlidingSegmented
                 size="sm"
                 value={importTab}
@@ -368,7 +425,6 @@ export function TimetableView({
                   { value: "screenshot", label: "Image AI" },
                 ]}
               />
-            </div>
 
             {importTab === "paste" && (
               <div className="space-y-2">
@@ -451,8 +507,11 @@ export function TimetableView({
                   </span>
                   <button
                     type="button"
-                    onClick={applyParsedClasses}
-                    className="pressable px-3 py-1 rounded-lg bg-teal text-on-brand text-xs font-bold"
+                    onClick={async () => {
+                      await applyParsedClasses();
+                      setImportModalOpen(false);
+                    }}
+                    className="pressable px-3 py-1.5 rounded-lg bg-teal text-on-brand text-xs font-bold"
                   >
                     Apply & Reshuffle
                   </button>
@@ -476,14 +535,38 @@ export function TimetableView({
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Study Boundaries & Holidays */}
-          <div className="p-4 rounded-2xl border border-line bg-surface space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-ink">
-              <CalendarClock className="w-4 h-4 text-teal-dark" />
-              <span>Study Boundaries & Rules</span>
             </div>
+          </div>
+        )}
+
+        {/* On-Demand Study Boundaries & Rules Modal */}
+        {rulesModalPresence.mounted && (
+          <div
+            className={`${rulesModalPresence.closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4`}
+            style={{ backgroundColor: "var(--scrim, rgba(5,7,10,0.55))" }}
+            onClick={() => setRulesModalOpen(false)}
+          >
+            <div
+              className={`${rulesModalPresence.closing ? "anim-modal-responsive-out" : "anim-modal-responsive"} w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-t-[24px] md:rounded-2xl border border-line bg-surface p-5 md:p-6 space-y-4 shadow-modal`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-center md:hidden -mt-1">
+                <div className="w-9 h-1 rounded-full bg-line-strong" />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-base font-bold text-ink">
+                  <CalendarClock className="w-4 h-4 text-teal-dark" />
+                  <span>Study Boundaries & Rules</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(false)}
+                  className="p-1.5 rounded-lg text-ink-subtle hover:text-ink"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -599,19 +682,41 @@ export function TimetableView({
                 className="w-4 h-4 accent-[#12b886]"
               />
             </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRulesModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl border border-line bg-surface text-xs font-semibold text-ink-secondary hover:text-ink"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  await saveAndReshuffle(draft);
+                  setRulesModalOpen(false);
+                }}
+                className="pressable px-4 py-2 rounded-xl bg-teal text-on-brand text-xs font-bold hover:bg-teal-hover disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save Rules"}
+              </button>
+            </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* Class Edit / Add Modal */}
-      {addModalOpen && (
+      {addModalPresence.mounted && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className={`${addModalPresence.closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-50 flex items-center justify-center p-4`}
           style={{ backgroundColor: "var(--scrim, rgba(5,7,10,0.55))" }}
           onClick={() => setAddModalOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-modal"
+            className={`${addModalPresence.closing ? "anim-modal-spring-out" : "anim-modal-spring"} w-full max-w-md rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-modal`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -711,11 +816,35 @@ export function TimetableView({
               </div>
             </div>
 
+            {editingClass && confirmDeleteClass && (
+              <div className="p-3 rounded-xl border border-danger-border bg-danger-bg flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-danger-ink truncate">
+                  Delete {modalName || "this class"}?
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteClass(false)}
+                    className="px-2.5 py-1 rounded-lg border border-line bg-surface text-xs font-medium text-ink-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteModalClass}
+                    className="px-2.5 py-1 rounded-lg bg-danger text-white text-xs font-bold"
+                  >
+                    Confirm Delete
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between pt-2">
               {editingClass ? (
                 <button
                   type="button"
-                  onClick={handleDeleteModalClass}
+                  onClick={() => setConfirmDeleteClass(true)}
                   className="inline-flex items-center gap-1 text-xs font-bold text-danger hover:underline"
                 >
                   <Trash2 className="w-3.5 h-3.5" />

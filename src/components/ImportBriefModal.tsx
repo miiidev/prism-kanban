@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Clipboard,
   FileText,
-  Settings,
   Upload,
   X,
 } from "lucide-react";
@@ -17,6 +16,7 @@ import {
   openBriefFileDialog,
   pickWebBriefFile,
 } from "../api/client";
+import { useModalPresence } from "../lib/useAnimatedPresence";
 import type {
   AiSettingsView,
   ExtractProgressEvent,
@@ -99,6 +99,8 @@ export function ImportBriefModal({
     }
   }, [open, initialClipboardImage, initialSharedText, initialSharedFile]);
 
+  const { mounted, closing } = useModalPresence(open, 170);
+
   useEffect(() => {
     if (!open) return;
     let unlistenProgress: (() => void) | null = null;
@@ -121,7 +123,7 @@ export function ImportBriefModal({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const needsKey =
     aiSettings && aiSettings.provider !== "custom" && !aiSettings.has_api_key;
@@ -297,11 +299,11 @@ export function ImportBriefModal({
 
     return (
       <div
-        className="fixed inset-0 z-40 flex items-center justify-center p-4"
+        className={`${closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-40 flex items-center justify-center p-4`}
         style={{ backgroundColor: "rgba(5, 7, 10, 0.65)" }}
       >
         <div
-          className="w-full max-w-[780px] max-h-[90vh] flex flex-col rounded-xl border shadow-modal p-6 gap-4"
+          className={`${closing ? "anim-modal-spring-out" : "anim-modal-spring"} w-full max-w-[780px] max-h-[90vh] flex flex-col rounded-xl border shadow-modal p-6 gap-4`}
           style={{
             backgroundColor: "var(--color-bg-surface)",
             borderColor: "var(--color-border-default)",
@@ -547,18 +549,23 @@ export function ImportBriefModal({
   }
 
   // Input & Processing View (Screen 05)
+  const hasAudioAttached = tab === "file" && !!filePath && isAudioPath(filePath);
+
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4"
+      className={`${closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-40 flex items-end md:items-center justify-center p-0 md:p-4`}
       style={{ backgroundColor: "rgba(5, 7, 10, 0.65)" }}
     >
       <div
-        className="w-full max-w-[660px] rounded-xl border shadow-modal p-6 space-y-4"
+        className={`${closing ? "anim-modal-responsive-out" : "anim-modal-responsive"} w-full max-w-[660px] max-h-[90dvh] overflow-y-auto rounded-t-[24px] md:rounded-xl border shadow-modal p-5 md:p-6 space-y-4`}
         style={{
           backgroundColor: "var(--color-bg-surface)",
           borderColor: "var(--color-border-default)",
         }}
       >
+        <div className="flex justify-center md:hidden -mt-1">
+          <div className="w-9 h-1 rounded-full bg-line-strong" />
+        </div>
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold" style={{ color: "var(--color-text-primary)" }}>
@@ -578,33 +585,7 @@ export function ImportBriefModal({
           </button>
         </div>
 
-        {/* BYOK Guardrail */}
-        {needsKey && (
-          <div
-            className="p-3 rounded-lg border flex items-center justify-between gap-3"
-            style={{
-              backgroundColor: "var(--color-status-medium-bg)",
-              borderColor: "var(--color-status-medium-dot)",
-            }}
-          >
-            <span className="text-xs" style={{ color: "var(--color-status-medium-text)" }}>
-              No API key configured for {aiSettings?.provider}. Add your own key to run extraction.
-            </span>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="px-2.5 py-1 rounded text-xs font-medium shrink-0"
-              style={{
-                backgroundColor: "var(--color-accent-primary)",
-                color: "var(--color-text-on-accent)",
-              }}
-            >
-              Open AI Settings
-            </button>
-          </div>
-        )}
-
-        {/* Active AI Key Quick Switcher */}
+        {/* Single Unified Active AI Key Switcher */}
         <AiKeySwitcher
           aiSettings={aiSettings}
           onSettingsChange={onAiSettingsChange}
@@ -787,8 +768,8 @@ export function ImportBriefModal({
           />
         )}
 
-        {/* Context Row */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Context Row (Recording Date revealed progressively when audio is attached) */}
+        <div className={`grid gap-3 ${hasAudioAttached ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"}`}>
           <div className="space-y-1">
             <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
               Target Folder
@@ -805,22 +786,24 @@ export function ImportBriefModal({
             </div>
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
-              Recording Date (for relative deadlines)
-            </label>
-            <input
-              type="date"
-              value={recordingDate}
-              onChange={(e) => setRecordingDate(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-md border text-xs font-mono outline-none"
-              style={{
-                backgroundColor: "var(--color-bg-chrome)",
-                borderColor: "var(--color-border-subtle)",
-                color: "var(--color-text-primary)",
-              }}
-            />
-          </div>
+          {hasAudioAttached && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium" style={{ color: "var(--color-text-secondary)" }}>
+                Recording Date (for relative deadlines)
+              </label>
+              <input
+                type="date"
+                value={recordingDate}
+                onChange={(e) => setRecordingDate(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-md border text-xs font-mono outline-none"
+                style={{
+                  backgroundColor: "var(--color-bg-chrome)",
+                  borderColor: "var(--color-border-subtle)",
+                  color: "var(--color-text-primary)",
+                }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Live Progress */}
@@ -852,24 +835,34 @@ export function ImportBriefModal({
         )}
 
         {error && (
-          <p className="text-xs" style={{ color: "var(--color-status-high-text)" }}>
-            {error}
-          </p>
+          <div className="p-3.5 rounded-xl border border-danger-border bg-danger-bg space-y-2.5">
+            <div className="text-xs font-bold text-danger-ink">
+              Could not extract from brief
+            </div>
+            <p className="text-xs text-ink leading-relaxed">
+              {error} Your attached file or text is still here so you will not lose your work.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="pressable px-3 py-1.5 rounded-lg bg-teal text-on-brand text-xs font-bold"
+              >
+                Edit API Key
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExtract()}
+                className="pressable px-3 py-1.5 rounded-lg border border-line bg-surface text-xs font-semibold text-ink hover:bg-muted"
+              >
+                Retry
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Footer */}
-        <div className="flex items-center justify-between pt-1">
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 text-[11px] font-mono hover:underline"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <Settings className="w-3 h-3" />
-            <span>Model: {aiSettings?.model_id ?? "gemini-2.5-flash"}</span>
-            <span style={{ color: "var(--color-accent-text)" }}>Change</span>
-          </button>
-
+        <div className="flex items-center justify-end pt-1">
           <div className="flex items-center gap-2">
             <button
               type="button"

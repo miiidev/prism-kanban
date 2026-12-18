@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  MoreHorizontal,
   Play,
   RefreshCw,
   Share2,
@@ -33,6 +34,7 @@ import { QUICK_PICK_MINUTES, rankHeadStarts, rankQuickPicks } from "../lib/lapan
 import { durationHours, durationMinutes, minutesToTime, timeToMinutes } from "../lib/lapang/schedule/time";
 import type { PlanRecord, TimetableData } from "../lib/lapang/schedule/types";
 import { buildWhatsAppSummary } from "../lib/lapang/whatsappSummary";
+import { useModalPresence } from "../lib/useAnimatedPresence";
 import type { ScheduledSession, Task } from "../types";
 import {
   EditModeBanner,
@@ -100,7 +102,10 @@ export function ScheduleView({
   const [quickMin, setQuickMin] = useState<number>(45);
   const [reshuffling, setReshuffling] = useState(false);
   const [pullGapKey, setPullGapKey] = useState<string | null>(null);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const { isEditing, toggleEditing } = useScheduleEditMode();
+  const shareMenuPresence = useModalPresence(shareMenuOpen, 145);
+  const quickPickPresence = useModalPresence(quickPickOpen, 170);
 
   const weekGridRef = useRef<HTMLDivElement | null>(null);
 
@@ -533,16 +538,33 @@ export function ScheduleView({
       <div className="max-w-5xl mx-auto space-y-4">
         {/* Lapang Header Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="space-y-1.5">
             <p className="font-mono text-[11px] font-semibold tracking-widest text-teal-dark uppercase">
-              {formatDisplayDate(today)}
+              {formatDisplayDate(today)} · {Math.round((todaysSessions.filter((s) => s.session.done).reduce((acc, s) => acc + durationMinutes(s.session.start, s.session.end), 0) / 60) * 10) / 10}h / {timetable.maxHoursPerDay}h daily goal
             </p>
-            <h1 className="mt-0.5 text-2xl font-extrabold tracking-[-0.02em] text-ink">
+            <h1 className="text-2xl font-extrabold tracking-[-0.02em] text-ink">
               {subView === "now" ? "Today's Lapang" : "Week Plan"}
             </h1>
+            <div className="w-48 max-w-full h-1.5 rounded-full bg-muted overflow-hidden">
+              <div
+                className="h-full rounded-full bg-teal transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(
+                      (todaysSessions
+                        .filter((s) => s.session.done)
+                        .reduce((acc, s) => acc + durationMinutes(s.session.start, s.session.end), 0) /
+                        Math.max(30, timetable.maxHoursPerDay * 60)) *
+                        100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center justify-between gap-1.5 w-full sm:w-auto sm:justify-end">
             <SlidingSegmented
               size="sm"
               value={subView}
@@ -553,50 +575,81 @@ export function ScheduleView({
               ]}
             />
 
-            <button
-              type="button"
-              onClick={() => setQuickPickOpen(true)}
-              className="pressable inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full border border-lemon bg-lemon-soft px-3.5 py-1.5 text-xs font-bold text-lemon-ink hover:brightness-[0.97]"
-            >
-              <Zap className="h-3.5 w-3.5" />
-              <span>I have time</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setQuickPickOpen(true)}
+                className="pressable inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-full border border-lemon bg-lemon-soft px-3 py-1.5 text-xs font-bold text-lemon-ink hover:brightness-[0.97] whitespace-nowrap"
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0" />
+                <span>I have time</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleReshuffleClick}
-              disabled={reshuffling}
-              aria-label="Reshuffle"
-              className="pressable inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-muted disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-teal-dark ${reshuffling ? "animate-spin" : ""}`} />
-              <span className="hidden sm:inline">Reshuffle</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleReshuffleClick}
+                disabled={reshuffling}
+                aria-label="Reshuffle"
+                className="pressable inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-ink hover:bg-muted disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-teal-dark ${reshuffling ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">Reshuffle</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleExportIcs}
-              title="Export .ics calendar"
-              className="pressable inline-flex min-h-[36px] items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-muted"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">.ics</span>
-            </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShareMenuOpen((v) => !v)}
+                  aria-label="Share or export schedule"
+                  aria-expanded={shareMenuOpen}
+                  className="pressable inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-muted hover:text-ink"
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5 sm:hidden" />
+                  <Share2 className="hidden sm:inline h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Share / Export</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={handleCopyWhatsApp}
-              title="Copy WhatsApp summary"
-              className="pressable inline-flex min-h-[36px] items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-muted"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">WhatsApp</span>
-            </button>
+                {shareMenuPresence.mounted && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setShareMenuOpen(false)}
+                    />
+                    <div
+                      className={`${shareMenuPresence.closing ? "anim-popover-out pointer-events-none" : "anim-popover"} origin-top-right absolute right-0 mt-1.5 w-48 z-40 rounded-xl border border-line bg-surface p-1.5 shadow-overlay space-y-0.5`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShareMenuOpen(false);
+                          handleExportIcs();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-ink hover:bg-muted text-left"
+                      >
+                        <Download className="w-3.5 h-3.5 text-teal-dark shrink-0" />
+                        <span>Download .ics calendar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShareMenuOpen(false);
+                          void handleCopyWhatsApp();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-ink hover:bg-muted text-left"
+                      >
+                        <Share2 className="w-3.5 h-3.5 text-teal-dark shrink-0" />
+                        <span>Copy WhatsApp summary</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
         {subView === "now" ? (
-          <div className="space-y-4">
+          <div key="now" className="space-y-4 anim-view-enter">
             {/* Zero-Guilt Missed Session Strip */}
             {missedSessions.length > 0 && (
               <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-urgent-border bg-urgent-bg px-3.5 py-2.5">
@@ -646,7 +699,7 @@ export function ScheduleView({
             )}
 
             {/* Up Next Hero Card */}
-            <section className="rounded-2xl border border-line bg-surface p-4 flex flex-wrap items-center justify-between gap-4">
+            <section className="rounded-2xl border border-teal/50 bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
               {upNext ? (
                 <>
                   <div className="space-y-1 min-w-0">
@@ -660,7 +713,7 @@ export function ScheduleView({
                         {formatDisplayTime(upNext.session.start)}–{formatDisplayTime(upNext.session.end)}
                       </span>
                     </div>
-                    <h2 className="text-base font-extrabold text-ink truncate">{upNext.stepTitle}</h2>
+                    <h2 className="text-base font-extrabold text-ink line-clamp-2">{upNext.stepTitle}</h2>
                     <p className="text-xs text-ink-secondary truncate">
                       {upNext.shortLabel} · {formatDurationLabel(upNext.session.start, upNext.session.end)}
                     </p>
@@ -668,9 +721,9 @@ export function ScheduleView({
                   <button
                     type="button"
                     onClick={() => launchFocusForStep(upNext.stepId, upNext.session)}
-                    className="pressable inline-flex min-h-[42px] items-center gap-2 rounded-[10px] bg-teal px-4 py-2 text-xs font-bold text-on-brand hover:bg-teal-hover"
+                    className="pressable w-full sm:w-auto inline-flex min-h-[48px] sm:min-h-[42px] items-center justify-center gap-2 rounded-[10px] bg-teal px-4 py-2 text-sm sm:text-xs font-bold text-on-brand hover:bg-teal-hover shrink-0"
                   >
-                    <Play className="h-3.5 w-3.5" />
+                    <Play className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     <span>Start Focus</span>
                   </button>
                 </>
@@ -1002,70 +1055,82 @@ export function ScheduleView({
                 </div>
               </div>
             ) : (
-              /* Compact List Mode */
-              <div className="space-y-2">
+              /* Compact List Mode with Gestalt Uniform Connectedness Rail */
+              <div className="relative pl-5 space-y-2">
+                <div aria-hidden="true" className="absolute left-[7px] top-3 bottom-3 w-0.5 bg-line" />
                 {listEntries.map((entry) => {
+                  const isDoneSession = entry.kind === "session" && entry.item.session.done;
+                  const isActiveNow = entry.start <= now && entry.end > now;
+                  const nodeDot = isDoneSession ? (
+                    <span aria-hidden="true" className="absolute -left-5 top-3.5 w-3.5 h-3.5 rounded-full bg-teal border-2 border-canvas" />
+                  ) : isActiveNow ? (
+                    <span aria-hidden="true" className="absolute -left-5 top-3.5 w-3.5 h-3.5 rounded-full bg-surface border-[3px] border-teal" />
+                  ) : (
+                    <span aria-hidden="true" className="absolute -left-5 top-3.5 w-3.5 h-3.5 rounded-full bg-surface border-2 border-line-strong" />
+                  );
                   if (entry.kind === "class") {
                     return (
-                      <div
-                        key={entry.id}
-                        className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-line bg-muted"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="font-mono text-xs text-ink-secondary">{entry.start}–{entry.end}</span>
-                          <span className="text-xs font-bold text-ink truncate">{entry.title}</span>
+                      <div key={entry.id} className="relative">
+                        {nodeDot}
+                        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-line bg-muted">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="font-mono text-xs text-ink-secondary">{entry.start}–{entry.end}</span>
+                            <span className="text-xs font-bold text-ink truncate">{entry.title}</span>
+                          </div>
+                          {entry.venue && <span className="font-mono text-[11px] text-ink-subtle">{entry.venue}</span>}
                         </div>
-                        {entry.venue && <span className="font-mono text-[11px] text-ink-subtle">{entry.venue}</span>}
                       </div>
                     );
                   }
                   if (entry.kind === "session") {
                     const { item } = entry;
                     return (
-                      <div
-                        key={entry.id}
-                        style={{ backgroundColor: item.color.bg, borderColor: item.color.border }}
-                        className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSessionStatus(item.session.id, item.session.done ? "planned" : "done")
-                            }
-                          >
-                            <CheckCircle2
-                              className="w-4 h-4"
-                              style={{ color: item.session.done ? item.color.dot : "var(--color-text-muted)" }}
-                            />
-                          </button>
-                          <span style={{ color: item.color.ink }} className="font-mono text-xs">
-                            {entry.start}–{entry.end}
-                          </span>
-                          <span style={{ color: item.color.ink }} className="text-xs font-bold truncate">
-                            {item.stepTitle}
-                          </span>
+                      <div key={entry.id} className="relative">
+                        {nodeDot}
+                        <div
+                          style={{ backgroundColor: item.color.bg, borderColor: item.color.border }}
+                          className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSessionStatus(item.session.id, item.session.done ? "planned" : "done")
+                              }
+                            >
+                              <CheckCircle2
+                                className="w-4 h-4"
+                                style={{ color: item.session.done ? item.color.dot : "var(--color-text-muted)" }}
+                              />
+                            </button>
+                            <span style={{ color: item.color.ink }} className="font-mono text-xs">
+                              {entry.start}–{entry.end}
+                            </span>
+                            <span style={{ color: item.color.ink }} className="text-xs font-bold truncate">
+                              {item.stepTitle}
+                            </span>
+                          </div>
+                          {!item.session.done && (
+                            <button
+                              type="button"
+                              onClick={() => launchFocusForStep(item.stepId, item.session)}
+                              className="px-2.5 py-1 rounded-lg bg-teal text-on-brand text-[11px] font-bold"
+                            >
+                              Focus
+                            </button>
+                          )}
                         </div>
-                        {!item.session.done && (
-                          <button
-                            type="button"
-                            onClick={() => launchFocusForStep(item.stepId, item.session)}
-                            className="px-2.5 py-1 rounded-lg bg-teal text-on-brand text-[11px] font-bold"
-                          >
-                            Focus
-                          </button>
-                        )}
                       </div>
                     );
                   }
                   return (
-                    <div
-                      key={entry.id}
-                      className="flex items-center justify-between px-3.5 py-2 rounded-xl border border-dashed border-teal/60 bg-teal-soft/50"
-                    >
-                      <span className="font-mono text-xs font-bold text-teal-dark">
-                        {entry.start}–{entry.end} · {formatDurationLabel(entry.start, entry.end)} lapang
-                      </span>
+                    <div key={entry.id} className="relative">
+                      {nodeDot}
+                      <div className="flex items-center justify-between px-3.5 py-2 rounded-xl border border-dashed border-teal/60 bg-teal-soft/50">
+                        <span className="font-mono text-xs font-bold text-teal-dark">
+                          {entry.start}–{entry.end} · {formatDurationLabel(entry.start, entry.end)} lapang
+                        </span>
+                      </div>
                     </div>
                   );
                 })}
@@ -1398,14 +1463,14 @@ export function ScheduleView({
       </div>
 
       {/* Lemon "I have time" Quick-Pick Modal */}
-      {quickPickOpen && (
+      {quickPickPresence.mounted && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className={`${quickPickPresence.closing ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"} fixed inset-0 z-50 flex items-center justify-center p-4`}
           style={{ backgroundColor: "var(--scrim, rgba(5,7,10,0.55))" }}
           onClick={() => setQuickPickOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-modal"
+            className={`${quickPickPresence.closing ? "anim-modal-spring-out" : "anim-modal-spring"} w-full max-w-md rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-modal`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
